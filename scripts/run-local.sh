@@ -9,6 +9,11 @@ if [ "$(id -u)" -eq 0 ]; then
     exit 1
 fi
 
+if [ "$(id -u)" -eq 0 ]; then
+    echo "Запуск от root запрещён. Используйте обычного пользователя." >&2
+    exit 1
+fi
+
 if [ "$(trunk --version)" != "trunk 0.21.14" ]; then
     echo "Нужен trunk 0.21.14; обнаружено: $(trunk --version)" >&2
     exit 1

@@ -53,6 +53,9 @@ impl NavigationCatalog {
                 "System",
                 &[
                     ("general", "General Setup", "/system/general", "MENU-003"),
+                    ("users", "User Manager", "/system/user-manager", "MENU-004"),
+                    ("groups", "Groups / Roles", "/system/groups", "MENU-005"),
+                    ("sessions", "Sessions", "/system/sessions", "MENU-006"),
                     ("advanced", "Advanced", "/system/advanced", "MENU-001"),
                     (
                         "certificates",
@@ -108,6 +111,13 @@ impl NavigationCatalog {
                 "Status",
                 &[
                     ("system", "System", "/status/system", "MENU-048"),
+                    (
+                        "authentication-logs",
+                        "Authentication Logs",
+                        "/status/authentication-logs",
+                        "MENU-051",
+                    ),
+                    ("audit-logs", "Audit Logs", "/status/audit-logs", "MENU-052"),
                     ("interfaces", "Interfaces", "/status/interfaces", "MENU-049"),
                     ("services", "Services", "/status/services", "MENU-050"),
                 ],
@@ -147,6 +157,12 @@ impl NavigationCatalog {
                         capability_id: match *path {
                             "/status/system" => "status.system",
                             "/help/about" => "help.about",
+                            "/system/general" => "system.general",
+                            "/system/user-manager" => "system.users",
+                            "/system/groups" => "system.roles",
+                            "/system/sessions" => "system.sessions",
+                            "/status/authentication-logs" => "status.auth_logs",
+                            "/status/audit-logs" => "status.audit_logs",
                             "/firewall/rules" => "firewall.rules.viewer",
                             _ => "page.not_implemented",
                         }
@@ -178,6 +194,36 @@ impl NavigationCatalog {
                 state: CapabilityState::Implemented,
                 module: None,
                 note: "Displays build metadata supplied by the running server.".to_owned(),
+            },
+            Capability {
+                id: "system.general".to_owned(), label: "Security and session settings".to_owned(),
+                state: CapabilityState::Implemented, module: Some("authentication".to_owned()),
+                note: "Показывает параметры безопасности; настройка сетевых служб не подключена.".to_owned(),
+            },
+            Capability {
+                id: "system.users".to_owned(), label: "Local user management".to_owned(),
+                state: CapabilityState::Implemented, module: Some("authentication".to_owned()),
+                note: "Управление локальными учётными записями через серверный API и SQLite.".to_owned(),
+            },
+            Capability {
+                id: "system.roles".to_owned(), label: "Role and permission catalog".to_owned(),
+                state: CapabilityState::Implemented, module: Some("authorization".to_owned()),
+                note: "Гранулярные разрешения проверяются сервером; матрица доступна в Groups / Roles.".to_owned(),
+            },
+            Capability {
+                id: "system.sessions".to_owned(), label: "Session management".to_owned(),
+                state: CapabilityState::Implemented, module: Some("authentication".to_owned()),
+                note: "Просмотр и отзыв сессий с серверным idle и absolute timeout.".to_owned(),
+            },
+            Capability {
+                id: "status.auth_logs".to_owned(), label: "Authentication events".to_owned(),
+                state: CapabilityState::Implemented, module: Some("audit".to_owned()),
+                note: "Журнал успешных и неуспешных попыток входа без паролей и токенов.".to_owned(),
+            },
+            Capability {
+                id: "status.audit_logs".to_owned(), label: "Security audit trail".to_owned(),
+                state: CapabilityState::Implemented, module: Some("audit".to_owned()),
+                note: "Только чтение; endpoint удаления событий не зарегистрирован.".to_owned(),
             },
             Capability {
                 id: "page.not_implemented".to_owned(),

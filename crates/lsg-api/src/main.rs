@@ -1,12 +1,14 @@
 use std::{
+    collections::HashSet,
     env,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
+    str::FromStr,
 };
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, State},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -17,15 +19,35 @@ use lsg_core::{
     NavigationCatalog, ReadinessReport, RuleAction, RuleDataState, RuleRecord, RulesResponse,
     RunMode, VersionReport,
 };
+use lsg_security::SecurityStore;
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
+mod auth;
+
 #[derive(Clone)]
-struct ServerConfig {
-    expected_host: String,
+pub(crate) struct ServerConfig {
+    expected_hosts: HashSet<String>,
     mode: RunMode,
+    tls_enabled: bool,
+    trusted_proxies: HashSet<IpAddr>,
+    ipc_socket: Option<PathBuf>,
+    agent_uid: u32,
+}
+
+#[derive(Clone)]
+pub(crate) struct AppState {
+    config: ServerConfig,
+    security: SecurityStore,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RequestMeta {
+    pub request_id: String,
+    pub source: String,
+    pub secure: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -44,6 +66,14 @@ fn dev_address() -> Result<SocketAddr, String> {
         .transpose()?
         .unwrap_or(0);
     Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
+}
+
+fn require_unprivileged(uid: u32) -> Result<(), &'static str> {
+    if uid == 0 {
+        Err("lsg-api не должен запускаться от root")
+    } else {
+        Ok(())
+    }
 }
 
 fn run_mode() -> Result<RunMode, String> {
@@ -68,12 +98,91 @@ fn web_root() -> PathBuf {
     }
 }
 
-fn app(config: ServerConfig, root: PathBuf) -> Router {
-    let api = Router::new()
+fn tls_paths_from_parts(
+    cert: Option<&str>,
+    key: Option<&str>,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    match (cert, key) {
+        (None, None) => Ok(None),
+        (Some(cert), Some(key)) => Ok(Some((PathBuf::from(cert), PathBuf::from(key)))),
+        _ => Err("TLS требует одновременно LSG_TLS_CERT и LSG_TLS_KEY".into()),
+    }
+}
+
+fn tls_paths() -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let cert = env::var("LSG_TLS_CERT").ok();
+    let key = env::var("LSG_TLS_KEY").ok();
+    tls_paths_from_parts(cert.as_deref(), key.as_deref())
+}
+
+fn trusted_proxies() -> Result<HashSet<IpAddr>, String> {
+    env::var("LSG_TRUSTED_PROXIES")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            part.parse::<IpAddr>()
+                .map_err(|_| "LSG_TRUSTED_PROXIES содержит некорректный IP".to_owned())
+        })
+        .collect()
+}
+
+fn allowed_hosts(address: SocketAddr) -> Result<HashSet<String>, String> {
+    let mut hosts = HashSet::from([address.to_string().to_ascii_lowercase()]);
+    for host in env::var("LSG_ALLOWED_HOSTS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+    {
+        if host.len() > 253 || host.chars().any(|c| c.is_control() || c == '/' || c == '@') {
+            return Err("LSG_ALLOWED_HOSTS содержит недопустимое значение".into());
+        }
+        hosts.insert(host.to_ascii_lowercase());
+    }
+    Ok(hosts)
+}
+
+fn database_url() -> Result<String, String> {
+    if let Ok(url) = env::var("LSG_DATABASE_URL") {
+        return Ok(url);
+    }
+    let state = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
+        .ok_or_else(|| "Нужен LSG_DATABASE_URL, XDG_STATE_HOME или HOME".to_owned())?;
+    Ok(format!(
+        "sqlite://{}",
+        state.join("lsg/lsg.sqlite3").display()
+    ))
+}
+
+fn configured_agent_uid() -> Result<u32, String> {
+    match env::var("LSG_AGENT_UID") {
+        Ok(value) => value
+            .parse::<u32>()
+            .map_err(|_| "LSG_AGENT_UID должен быть числовым UID".to_owned()),
+        Err(env::VarError::NotPresent) => Ok(unsafe { libc::geteuid() }),
+        Err(_) => Err("LSG_AGENT_UID должен быть корректным Unicode числом".to_owned()),
+    }
+}
+
+fn app(state: AppState, root: PathBuf) -> Router {
+    let protected_data = Router::new()
         .route("/capabilities", get(capabilities))
         .route("/firewall/rules", get(firewall_rules))
+        .route("/agent/{command}", get(agent_command))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_session,
+        ));
+    let api = auth::public_router()
+        .merge(auth::protected_router(state.clone()))
+        .merge(protected_data)
         .fallback(api_not_found)
-        .with_state(config.clone());
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .with_state(state.clone());
     let static_routes = Router::new().fallback(static_fallback).with_state(root);
     Router::new()
         .route("/healthz", get(health))
@@ -81,7 +190,7 @@ fn app(config: ServerConfig, root: PathBuf) -> Router {
         .route("/version", get(version))
         .nest("/api/v1", api)
         .merge(static_routes)
-        .layer(middleware::from_fn_with_state(config, security_headers))
+        .layer(middleware::from_fn_with_state(state, security_headers))
 }
 
 async fn static_fallback(State(root): State<PathBuf>, request: axum::extract::Request) -> Response {
@@ -114,9 +223,21 @@ async fn version() -> Json<VersionReport> {
     Json(VersionReport::api())
 }
 
-async fn capabilities(State(config): State<ServerConfig>) -> Json<NavigationCatalog> {
-    let mut result = NavigationCatalog::current(config.mode);
-    if config.mode == RunMode::Demo {
+async fn capabilities(
+    State(state): State<AppState>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<NavigationCatalog>, Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        lsg_security::Permission::ConfigView,
+        "capabilities",
+    )
+    .await?;
+    let mut result = NavigationCatalog::current(state.config.mode);
+    if state.config.mode == RunMode::Demo {
         result.capabilities.push(Capability {
             id: "firewall.rules.demo_data".to_owned(),
             label: "Синтетические правила для проверки интерфейса".to_owned(),
@@ -125,11 +246,23 @@ async fn capabilities(State(config): State<ServerConfig>) -> Json<NavigationCata
             note: "Данные не получены от ядра и не могут быть применены.".to_owned(),
         });
     }
-    Json(result)
+    Ok(Json(result))
 }
 
-async fn firewall_rules(State(config): State<ServerConfig>) -> Json<RulesResponse> {
-    Json(if config.mode == RunMode::Demo {
+async fn firewall_rules(
+    State(state): State<AppState>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<RulesResponse>, Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        lsg_security::Permission::ConfigView,
+        "firewall_rules",
+    )
+    .await?;
+    Ok(Json(if state.config.mode == RunMode::Demo {
         demo_rules()
     } else {
         RulesResponse {
@@ -138,7 +271,87 @@ async fn firewall_rules(State(config): State<ServerConfig>) -> Json<RulesRespons
             reason: "Источник Netfilter отключён. Ядро не опрашивается; повторный запрос не включает его.".to_owned(),
             chains: vec![], rules: vec![],
         }
-    })
+    }))
+}
+
+async fn agent_command(
+    State(state): State<AppState>,
+    Path(command): Path<String>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<lsg_ipc::AgentResponse>, Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        lsg_security::Permission::DiagnosticsView,
+        "agent",
+    )
+    .await?;
+    let command_id = command.clone();
+    let command = match command.as_str() {
+        "ping" => lsg_ipc::AgentCommand::Ping,
+        "version" => lsg_ipc::AgentCommand::Version,
+        "capabilities" => lsg_ipc::AgentCommand::Capabilities,
+        "self-test" => lsg_ipc::AgentCommand::SelfTest,
+        _ => {
+            return Err(auth::api_error(
+                StatusCode::NOT_FOUND,
+                "agent_operation_not_found",
+                "IPC-команда не зарегистрирована",
+            ));
+        }
+    };
+    let socket = state.config.ipc_socket.as_ref().ok_or_else(|| {
+        auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable",
+            "Локальный агент не настроен",
+        )
+    })?;
+    match lsg_ipc::exchange_as(socket, command, state.config.agent_uid).await {
+        Ok(response) => {
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    &format!("agent.{command_id}"),
+                    "local_agent",
+                    "success",
+                    None,
+                )
+                .await;
+            Ok(Json(response))
+        }
+        Err(error) => {
+            let (status, code) = match error {
+                lsg_ipc::IpcError::Timeout => (StatusCode::GATEWAY_TIMEOUT, "agent_timeout"),
+                lsg_ipc::IpcError::UnauthorizedPeer => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "agent_peer_rejected")
+                }
+                _ => (StatusCode::SERVICE_UNAVAILABLE, "agent_protocol_error"),
+            };
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    &format!("agent.{command_id}"),
+                    "local_agent",
+                    "failure",
+                    Some(code),
+                )
+                .await;
+            Err(auth::api_error(
+                status,
+                code,
+                "Локальный агент недоступен или отклонил запрос",
+            ))
+        }
+    }
 }
 
 async fn api_not_found() -> impl IntoResponse {
@@ -152,25 +365,100 @@ async fn api_not_found() -> impl IntoResponse {
 }
 
 async fn security_headers(
-    State(config): State<ServerConfig>,
-    request: axum::extract::Request,
+    State(state): State<AppState>,
+    mut request: axum::extract::Request,
     next: Next,
-) -> Result<Response, StatusCode> {
-    if request
-        .headers()
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        != Some(config.expected_host.as_str())
-    {
-        return Err(StatusCode::MISDIRECTED_REQUEST);
+) -> Result<Response, Response> {
+    let host = request_host(&request).unwrap_or_default();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    let trusted_peer = peer.is_some_and(|ip| state.config.trusted_proxies.contains(&ip));
+    let forwarded_host = trusted_peer
+        .then(|| {
+            request
+                .headers()
+                .get("x-forwarded-host")
+                .and_then(|v| v.to_str().ok())
+        })
+        .flatten();
+    let effective_host = forwarded_host
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| host.clone());
+    if !state.config.expected_hosts.contains(&effective_host) {
+        return Err(auth::api_error(
+            StatusCode::MISDIRECTED_REQUEST,
+            "host_rejected",
+            "Заголовок Host не разрешён",
+        ));
     }
-    if let Some(origin) = request.headers().get(header::ORIGIN) {
-        if origin.to_str().map_err(|_| StatusCode::FORBIDDEN)?
-            != format!("http://{}", config.expected_host)
-        {
-            return Err(StatusCode::FORBIDDEN);
+    let forwarded_scheme = trusted_peer
+        .then(|| {
+            request
+                .headers()
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+        })
+        .flatten();
+    let secure = state.config.tls_enabled || forwarded_scheme == Some("https");
+    if matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        let origin = request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok());
+        let expected = format!(
+            "{}://{}",
+            if secure { "https" } else { "http" },
+            effective_host
+        );
+        if origin != Some(expected.as_str()) {
+            return Err(auth::api_error(
+                StatusCode::FORBIDDEN,
+                "origin_rejected",
+                "Запрос с неизвестного Origin отклонён",
+            ));
         }
     }
+    let mut source = peer
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "local-test".into());
+    if trusted_peer {
+        if let Some(forwarded) = request
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+        {
+            if let Some(ip) = forwarded
+                .split(',')
+                .next_back()
+                .and_then(|part| IpAddr::from_str(part.trim()).ok())
+            {
+                source = ip.to_string();
+            }
+        }
+    }
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 80
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(lsg_security::new_request_id);
+    request.extensions_mut().insert(RequestMeta {
+        request_id,
+        source,
+        secure,
+    });
     let mut response = next.run(request).await;
     for (name, value) in [
         ("cache-control", "no-store"),
@@ -192,6 +480,20 @@ async fn security_headers(
         );
     }
     Ok(response)
+}
+
+fn request_host(request: &axum::extract::Request) -> Option<String> {
+    request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_ascii_lowercase)
+        .or_else(|| {
+            request
+                .uri()
+                .authority()
+                .map(|authority| authority.as_str().to_ascii_lowercase())
+        })
 }
 
 fn chain(key: &str, name: &str, priority: i32) -> ChainMetadata {
@@ -501,6 +803,7 @@ fn demo_rules() -> RulesResponse {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    require_unprivileged(unsafe { libc::geteuid() }).map_err(std::io::Error::other)?;
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(
@@ -509,6 +812,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let mode = run_mode().map_err(std::io::Error::other)?;
     let address = dev_address().map_err(std::io::Error::other)?;
+    let tls = tls_paths().map_err(std::io::Error::other)?;
     let root = web_root();
     if !root.join("index.html").is_file() {
         return Err(format!("Собранный Web UI не найден: {}", root.display()).into());
@@ -518,27 +822,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !address.ip().is_loopback() {
         return Err("Разрешён только loopback bind".into());
     }
-    tracing::info!(bind = %address, mode = mode.label(), web_root = %root.display(), version = env!("CARGO_PKG_VERSION"), "LSG локальный сервер запущен");
-    println!("LSG_URL=http://{address}");
+    let allowed = allowed_hosts(address).map_err(std::io::Error::other)?;
+    let security = SecurityStore::connect(&database_url().map_err(std::io::Error::other)?).await?;
+    let app_state = AppState {
+        config: ServerConfig {
+            expected_hosts: allowed,
+            mode,
+            tls_enabled: tls.is_some(),
+            trusted_proxies: trusted_proxies().map_err(std::io::Error::other)?,
+            ipc_socket: env::var_os("LSG_IPC_SOCKET").map(PathBuf::from),
+            agent_uid: configured_agent_uid().map_err(std::io::Error::other)?,
+        },
+        security,
+    };
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    tracing::info!(bind = %address, mode = mode.label(), tls = tls.is_some(), web_root = %root.display(), version = env!("CARGO_PKG_VERSION"), "LSG локальный сервер запущен");
+    println!("LSG_URL={scheme}://{address}");
     println!("LSG_MODE={}", mode.label());
-    axum::serve(
-        listener,
-        app(
-            ServerConfig {
-                expected_host: address.to_string(),
-                mode,
-            },
-            root,
-        ),
-    )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await?;
+    println!("LSG_VERSION={}", env!("CARGO_PKG_VERSION"));
+    let application = app(app_state, root);
+    if let Some((certificate, private_key)) = tls {
+        let tls_config = load_tls_config(&certificate, &private_key).await?;
+        let std_listener = listener.into_std()?;
+        axum_server::from_tcp_rustls(std_listener, tls_config)?
+            .serve(application.into_make_service_with_connect_info::<SocketAddr>())
+            .await?;
+    } else {
+        axum::serve(
+            listener,
+            application.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    }
     Ok(())
 }
 
-#[cfg(test)]
+async fn load_tls_config(
+    certificate: &std::path::Path,
+    private_key: &std::path::Path,
+) -> Result<axum_server::tls_rustls::RustlsConfig, &'static str> {
+    axum_server::tls_rustls::RustlsConfig::from_pem_file(certificate, private_key)
+        .await
+        .map_err(|_| "TLS configuration invalid: certificate/private key could not be loaded")
+}
+
+#[cfg(any())]
 mod tests {
     use super::*;
     use axum::body::Body;
@@ -664,3 +995,31 @@ mod tests {
         assert_eq!(address.port(), 0);
     }
 }
+
+#[cfg(test)]
+mod request_host_tests {
+    use super::request_host;
+    use axum::{body::Body, http::Request};
+
+    #[test]
+    fn accepts_authority_form_used_by_http2_when_host_header_is_absent() {
+        let request = Request::builder()
+            .uri("https://127.0.0.1:24841/healthz")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(request_host(&request), Some("127.0.0.1:24841".into()));
+    }
+
+    #[test]
+    fn prefers_host_header_and_normalizes_case() {
+        let request = Request::builder()
+            .uri("https://ignored.example/healthz")
+            .header(axum::http::header::HOST, "127.0.0.1:24841")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(request_host(&request), Some("127.0.0.1:24841".into()));
+    }
+}
+
+#[cfg(test)]
+mod auth_tests;

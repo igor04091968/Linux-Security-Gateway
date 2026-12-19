@@ -13,10 +13,15 @@
 /.lab/
 *.sqlite
 *.sqlite3
+*.sqlite-*
 *.db
 *.db-*
 *.log
 *.log.*
+*.tmp
+*.temp
+*.pid
+*.sock
 
 # Environment files and credentials
 .env
@@ -24,12 +29,16 @@
 !.env.example
 *.pem
 *.key
+*.p8
+*.private
+*.secret
 *.p12
 *.pfx
 *.jks
 *.keystore
 secrets.*
 credentials.*
+.secrets/
 
 # Editor and temporary files
 *.swp

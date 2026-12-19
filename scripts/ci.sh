@@ -14,6 +14,11 @@ target/release/lsgctl version
 (cd crates/lsg-web && env -u NO_COLOR -u TRUNK_NO_COLOR trunk build --release)
 python3 scripts/finalize-web.py
 cargo +1.95.0 tree --locked -d
+if cargo audit --version >/dev/null 2>&1; then
+    cargo audit
+else
+    echo "CARGO_AUDIT=NOT_AVAILABLE"
+fi
 cargo +1.95.0 tree --locked -p lsg-web --target wasm32-unknown-unknown > /tmp/lsg-web-dependency-tree.txt
 if rg -n 'netlink-packet|rtnetlink|netlink-sys|nftables-rs|rustables|nftnl' /tmp/lsg-web-dependency-tree.txt; then
     echo "WASM frontend содержит Linux Netlink dependency" >&2

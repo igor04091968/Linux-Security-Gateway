@@ -66,3 +66,15 @@ Apply разрешён только после `Validate`, durable `Snapshot`, �
 ## ADR-009 · Статус TASK-000 по утверждённому evidence baseline
 
 **Статус:** принят владельцем 2026-12-19. TASK-000 gate закрыт как **PASS по изменённому критерию**. Документы подтверждают прослеживаемость 76 групп, 85 пунктов меню и 215 source routes. Из 76 групп 72 помечены CE Core candidates, две — package candidates, две — unresolved; ни одна не заявляется как доказанная точная копия CE 2.9.2. `nftables-rs 0.6.3` остаётся CONDITIONAL, а runtime tests — NOT TESTED. Такое ограничение является частью принятого scope, а не результатом успешного runtime испытания.
+
+## ADR-011 · Security foundation TASK-002
+
+**Статус:** принято для версии приложения `0.2.0`; подробности и ограничения записаны в [TASK-002_SECURITY_FOUNDATION_ADR.md](TASK-002_SECURITY_FOUNDATION_ADR.md).
+
+Аутентификация, SQLite session store, Argon2id, CSRF, Host/Origin checks, серверный default-deny RBAC и audit log принадлежат backend. UI отображает результат серверных проверок, но не заменяет их. Первый SuperAdmin создаётся локально через `lsgctl`. Сетевые данные и изменяющие операции остаются отключены.
+
+## ADR-012 · Непривилегированный IPC прототип TASK-002
+
+**Статус:** принято как local prototype; production isolation не подтверждена. Формат описан в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).
+
+`lsg-api` вызывает `lsg-agent` через UDS с `SO_PEERCRED`, фиксированными типизированными JSON-командами, ограничением кадра и timeout. Оба процесса работают без root, capabilities и системного сетевого доступа. Запрещены произвольные команды, сырой Netlink и сетевые операции. Cross-UID эксплуатационная проверка и service accounts для systemd остаются открытыми.

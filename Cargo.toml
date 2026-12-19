@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/lsg-core",
+    "crates/lsg-security",
     "crates/lsg-ipc",
     "crates/lsg-api",
     "crates/lsg-web",
@@ -12,7 +13,7 @@ exclude = ["server", "ui"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.85"
@@ -25,12 +26,23 @@ netlink-packet-core = "=0.9.0"
 netlink-packet-netfilter = "=0.4.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "net", "signal", "io-util", "time"] }
 tower = { version = "=0.5.3", features = ["util"] }
 tower-http = { version = "=0.6.7", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 http-body-util = "0.1"
+thiserror = "=2.0.21"
+libc = "=0.2.191"
+argon2 = "=0.5.3"
+axum-server = { version = "=0.8.0", features = ["tls-rustls"] }
+base64 = "=0.22.1"
+rand_core = { version = "=0.6.4", features = ["getrandom"] }
+sha2 = "=0.10.9"
+sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
+rcgen = "=0.13.2"
+rustls-pemfile = "=2.2.0"
+rpassword = "=7.4.0"
 [profile.dev]
 debug = 0
 incremental = false

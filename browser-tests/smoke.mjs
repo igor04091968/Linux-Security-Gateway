@@ -6,19 +6,37 @@ import { chromium } from 'playwright';
 
 const normalBase = process.env.LSG_URL_NORMAL;
 const demoBase = process.env.LSG_URL_DEMO;
+const tlsBase = process.env.LSG_URL_TLS;
+const testUsername = process.env.LSG_BROWSER_TEST_USERNAME;
+const testPassword = process.env.LSG_BROWSER_TEST_PASSWORD;
+let activePassword = testPassword;
 assert.ok(normalBase, 'LSG_URL_NORMAL должен указывать на локальный обычный режим');
 assert.ok(demoBase, 'LSG_URL_DEMO должен указывать на локальный demo-режим');
+assert.ok(tlsBase, 'LSG_URL_TLS должен указывать на локальный HTTPS режим');
+assert.ok(testUsername, 'Нужна синтетическая учётная запись браузерного теста');
+assert.ok(testPassword, 'Нужен синтетический пароль браузерного теста');
 for (const value of [normalBase, demoBase]) {
   const url = new URL(value);
   assert.equal(url.protocol, 'http:');
   assert.equal(url.hostname, '127.0.0.1', 'браузерные тесты работают только с loopback');
 }
+assert.equal(new URL(tlsBase).protocol, 'https:');
+assert.equal(new URL(tlsBase).hostname, '127.0.0.1');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const evidence = path.join(root, 'docs', 'evidence');
 await mkdir(evidence, { recursive: true });
-const browser = await chromium.launch({ headless: process.env.CI === 'true' });
+// CI targets only ephemeral loopback servers. Ignore workstation proxy settings
+// so local Host/Origin tests exercise the application directly.
+const browser = await chromium.launch({
+  headless: process.env.CI === 'true',
+  args: ['--no-proxy-server'],
+});
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const tlsContext = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  ignoreHTTPSErrors: true,
+});
 const cspViolations = [];
 const externalRequests = [];
 await context.addInitScript(() => {
@@ -30,6 +48,17 @@ await context.addInitScript(() => {
 context.on('request', request => {
   if (new URL(request.url()).origin !== new URL(normalBase).origin &&
       new URL(request.url()).origin !== new URL(demoBase).origin) {
+    externalRequests.push(request.url());
+  }
+});
+tlsContext.addInitScript(() => {
+  addEventListener('securitypolicyviolation', event => {
+    const list = window.__lsgCspViolations || (window.__lsgCspViolations = []);
+    list.push(`${event.violatedDirective}: ${event.blockedURI}`);
+  });
+});
+tlsContext.on('request', request => {
+  if (new URL(request.url()).origin !== new URL(tlsBase).origin) {
     externalRequests.push(request.url());
   }
 });
@@ -46,18 +75,53 @@ async function take(page, name) {
   await page.screenshot({ path: path.join(evidence, name) });
 }
 
+async function ensureLogin(page, base, username = testUsername, password = activePassword) {
+  await page.goto(base, { waitUntil: 'domcontentloaded' });
+  if (await page.locator('#login-username').count()) {
+    await page.locator('#login-username').fill(username);
+    await page.locator('#login-password').fill(password);
+    await page.getByRole('button', { name: 'Войти' }).click();
+    await page.locator('.identity-indicator').waitFor();
+  } else {
+    await page.locator('.identity-indicator').waitFor();
+  }
+}
+
 try {
   const page = await context.newPage();
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('console', message => {
-    if (message.type() === 'error') {
+    // Chromium reports the intentionally unauthenticated /auth/me 401 as a
+    // resource error even though it is the expected anonymous-session flow.
+    const expectedAnonymousAuth =
+      message.type() === 'error' &&
+      /^Failed to load resource: the server responded with a status of 401\b/.test(message.text());
+    if (message.type() === 'error' && !expectedAnonymousAuth) {
       pageErrors.push(message.text());
     }
   });
 
+  // До входа все защищённые API отклоняются; setup-status и health доступны.
+  await page.goto(normalBase, { waitUntil: 'domcontentloaded' });
+  await page.locator('#login-username').waitFor();
+  await take(page, 'task002-login-1440x900.png');
+  assert.equal((await page.request.get(`${normalBase}/api/v1/firewall/rules`)).status(), 401);
+  assert.equal((await (await page.request.get(`${normalBase}/api/v1/auth/setup-status`)).json()).initialized, true);
+  await page.locator('#login-username').fill(testUsername);
+  await page.locator('#login-password').fill(testPassword);
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await page.locator('.identity-indicator').waitFor();
+  assert.equal(
+    (await page.request.post(`${normalBase}/api/v1/auth/logout`, {
+      data: {},
+      headers: { origin: normalBase },
+    })).status(),
+    403,
+    'Запись без CSRF-токена должна быть отклонена',
+  );
+
   // Обычный режим: состояния процесса доступны, сетевой источник явно отключён.
-  await page.goto(normalBase, { waitUntil: 'networkidle' });
   assert.equal(await page.locator('.demo-badge').count(), 0);
   await page.getByText('Сбор данных о сетевых интерфейсах и правилах отключён.', { exact: false }).waitFor();
   const normalHealth = await page.request.get(`${normalBase}/healthz`);
@@ -71,15 +135,136 @@ try {
   await take(page, 'task001-dashboard-normal-1440x900.png');
   await noHorizontalOverflow(page, 'обычный dashboard 1440x900');
 
-  await page.goto(`${normalBase}/firewall/rules`, { waitUntil: 'networkidle' });
+  await page.goto(`${normalBase}/firewall/rules`, { waitUntil: 'domcontentloaded' });
   await page.getByText('Источник данных отключён', { exact: true }).waitFor();
   assert.equal(await page.locator('.rules-table').count(), 0);
-  await page.reload({ waitUntil: 'networkidle' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByText('Источник данных отключён', { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(normalBase, { waitUntil: 'networkidle' });
+  await page.goto(normalBase, { waitUntil: 'domcontentloaded' });
   await take(page, 'task001-dashboard-normal-390x844.png');
   await noHorizontalOverflow(page, 'обычный dashboard 390x844');
+
+  // Страницы безопасности открываются напрямую и используют серверные данные.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const securityPages = [
+    ['/system/user-manager', 'User Manager', 'task002-user-manager-1440x900.png'],
+    ['/system/groups', 'Groups / Roles', 'task002-groups-roles-1440x900.png'],
+    ['/system/sessions', 'Sessions', 'task002-sessions-1440x900.png'],
+    ['/system/general', 'General Setup', 'task002-general-setup-1440x900.png'],
+    ['/status/authentication-logs', 'Authentication Logs', 'task002-authentication-logs-1440x900.png'],
+    ['/status/audit-logs', 'Audit Logs', 'task002-audit-logs-1440x900.png'],
+  ];
+  for (const [route, title, screenshot] of securityPages) {
+    await page.goto(`${normalBase}${route}`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { level: 1, name: title }).waitFor();
+    if (route === '/system/sessions') {
+      await page.getByRole('row').filter({ hasText: testUsername }).waitFor();
+    }
+    await take(page, screenshot);
+    await noHorizontalOverflow(page, `${title} 1440x900`);
+  }
+  await page.goto(`${normalBase}/system/user-manager`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#new-username').fill('viewer-browser');
+  await page.locator('#new-password').fill('viewer-browser-password-81');
+  await page.locator('#new-role').selectOption('read_only');
+  await page.getByRole('button', { name: 'Создать пользователя' }).click();
+  await page.getByRole('row').filter({ hasText: 'viewer-browser' }).waitFor();
+  const waitForUserRole = async role => {
+    await page.waitForFunction(async ({ base, username, expectedRole }) => {
+      const response = await fetch(`${base}/api/v1/users`);
+      if (!response.ok) return false;
+      const body = await response.json();
+      return body.users.some(user => user.username === username && user.role === expectedRole);
+    }, { base: normalBase, username: 'viewer-browser', expectedRole: role });
+  };
+  const ownerRow = page.getByRole('row').filter({ hasText: testUsername });
+  assert.equal(await ownerRow.getByRole('button', { name: 'Заблокировать' }).isDisabled(), true);
+  let viewerRow = page.getByRole('row').filter({ hasText: 'viewer-browser' });
+  await viewerRow.getByRole('button', { name: 'Заблокировать' }).click();
+  await page.getByText('Заблокирована', { exact: true }).waitFor();
+  viewerRow = page.getByRole('row').filter({ hasText: 'viewer-browser' });
+  await viewerRow.getByRole('button', { name: 'Разблокировать' }).click();
+  await viewerRow.getByText('Активна', { exact: true }).waitFor();
+  viewerRow = page.getByRole('row').filter({ hasText: 'viewer-browser' });
+  await viewerRow.getByLabel('Назначить роль').selectOption('security_auditor');
+  await waitForUserRole('security_auditor');
+  viewerRow = page.getByRole('row').filter({ hasText: 'viewer-browser' });
+  await viewerRow.getByLabel('Назначить роль').selectOption('read_only');
+  await waitForUserRole('read_only');
+  await page.locator('#new-username').fill('');
+  await page.locator('#new-password').fill('');
+
+  const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const viewerPage = await viewerContext.newPage();
+  await ensureLogin(viewerPage, normalBase, 'viewer-browser', 'viewer-browser-password-81');
+  const viewerMe = await (await viewerPage.request.get(`${normalBase}/api/v1/auth/me`)).json();
+  assert.equal(viewerMe.user.role, 'read_only', 'браузерная тестовая сессия должна иметь роль ReadOnly');
+  await viewerPage.goto(`${normalBase}/system/user-manager`, { waitUntil: 'domcontentloaded' });
+  await viewerPage.getByRole('heading', { name: 'Доступ запрещён' }).waitFor();
+  assert.equal(await viewerPage.locator('#new-username').count(), 0);
+  assert.equal((await viewerPage.request.get(`${normalBase}/api/v1/users`)).status(), 403);
+  const auditResponse = await viewerPage.request.get(`${normalBase}/api/v1/audit`);
+  assert.equal(auditResponse.status(), 403, `ReadOnly audit access denied; current role=${viewerMe.user.role}`);
+  const ownerUsers = await (await page.request.get(`${normalBase}/api/v1/users`)).json();
+  const owner = ownerUsers.users.find(user => user.username === testUsername);
+  assert.ok(owner);
+  const idorAttempt = await viewerPage.request.patch(`${normalBase}/api/v1/users/${owner.user_id}`, {
+    data: { role: 'super_admin' },
+    headers: {
+      'x-csrf-token': viewerMe.csrf_token,
+      origin: normalBase,
+    },
+  });
+  assert.equal(idorAttempt.status(), 403, 'ReadOnly не может менять чужую учётную запись');
+
+  const secondAdminContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const secondAdminPage = await secondAdminContext.newPage();
+  await ensureLogin(secondAdminPage, normalBase, testUsername, activePassword);
+  await page.goto(`${normalBase}/system/sessions`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('row').filter({ hasText: testUsername }).filter({ hasText: '· текущая' }).waitFor();
+  const otherAdminSession = page.getByRole('row')
+    .filter({ hasText: testUsername })
+    .filter({ hasNotText: '· текущая' });
+  await otherAdminSession.getByRole('button', { name: 'Завершить' }).click();
+  await page.getByRole('status').filter({ hasText: 'Сессия завершена.' }).waitFor();
+  assert.equal(
+    (await secondAdminPage.request.get(`${normalBase}/api/v1/auth/me`)).status(),
+    401,
+    'SuperAdmin отзывает активную сессию через страницу Sessions',
+  );
+  await secondAdminContext.close();
+
+  const readerLogout = await viewerPage.request.post(`${normalBase}/api/v1/auth/logout`, {
+    data: {},
+    headers: { 'x-csrf-token': viewerMe.csrf_token, origin: normalBase },
+  });
+  assert.equal(readerLogout.status(), 200);
+  assert.equal((await viewerPage.request.get(`${normalBase}/api/v1/auth/me`)).status(), 401);
+  await viewerContext.close();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${normalBase}/system/user-manager`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'User Manager' }).waitFor();
+  await take(page, 'task002-user-manager-390x844.png');
+  await noHorizontalOverflow(page, 'User Manager 390x844');
+
+  // Смена пароля отзывает серверную сессию и требует повторного входа.
+  const changedPassword = `${activePassword}-rotated-once`;
+  await page.goto(`${normalBase}/system/general`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#current-password').fill(activePassword);
+  await page.locator('#new-password-change').fill(changedPassword);
+  await page.getByRole('button', { name: 'Изменить пароль' }).click();
+  await page.getByRole('link', { name: 'Войти с новым паролем' }).waitFor();
+  assert.match(await page.locator('.notice.info').innerText(), /Пароль изменён, все сессии отозваны/);
+  assert.equal((await page.request.get(`${normalBase}/api/v1/auth/me`)).status(), 401);
+  activePassword = changedPassword;
+  await page.getByRole('link', { name: 'Войти с новым паролем' }).click();
+  await page.locator('#login-username').waitFor();
+  await page.locator('#login-username').fill(testUsername);
+  await page.locator('#login-password').fill(activePassword);
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await page.locator('.identity-indicator').waitFor();
 
   // Неизвестный API route остаётся JSON 404.
   const unknown = await page.request.get(`${normalBase}/api/v1/not-a-route`);
@@ -89,7 +274,7 @@ try {
 
   // Demo-режим: цепочки, фильтр до пагинации, порядок и opaque object.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(demoBase, { waitUntil: 'networkidle' });
+  await ensureLogin(page, demoBase, testUsername, testPassword);
   await page.locator('.demo-badge').waitFor();
   await take(page, 'task001-dashboard-demo-1440x900.png');
   await noHorizontalOverflow(page, 'demo dashboard 1440x900');
@@ -100,7 +285,7 @@ try {
   assert.equal(demo.rules.length, 14);
   assert.deepEqual(demo.chains.map(chain => demo.rules.filter(rule => rule.chain_key === chain.key).length), [8, 6]);
 
-  await page.goto(`${demoBase}/firewall/rules`, { waitUntil: 'networkidle' });
+  await page.goto(`${demoBase}/firewall/rules`, { waitUntil: 'domcontentloaded' });
   const chainSelect = page.locator('#chain-select');
   await chainSelect.waitFor();
   await page.locator('.demo-badge').waitFor();
@@ -197,10 +382,10 @@ try {
 
   // Mobile screenshots and whole-page overflow checks.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(demoBase, { waitUntil: 'networkidle' });
+  await ensureLogin(page, demoBase, testUsername, testPassword);
   await take(page, 'task001-dashboard-demo-390x844.png');
   await noHorizontalOverflow(page, 'demo dashboard 390x844');
-  await page.goto(`${demoBase}/firewall/rules`, { waitUntil: 'networkidle' });
+  await page.goto(`${demoBase}/firewall/rules`, { waitUntil: 'domcontentloaded' });
   await page.locator('#chain-select').waitFor();
   await noHorizontalOverflow(page, 'demo Rules 390x844');
   await take(page, 'task001-rules-demo-390x844.png');
@@ -216,7 +401,8 @@ try {
   const failureJsErrors = [];
   failurePage.on('pageerror', error => failureJsErrors.push(error.message));
   await failurePage.route(`${normalBase}/api/v1/firewall/rules`, route => route.abort());
-  await failurePage.goto(`${normalBase}/firewall/rules`, { waitUntil: 'networkidle' });
+  await ensureLogin(failurePage, normalBase);
+  await failurePage.goto(`${normalBase}/firewall/rules`, { waitUntil: 'domcontentloaded' });
   await failurePage.getByRole('alert').getByText('Не удалось загрузить правила.').waitFor();
   assert.equal(await failurePage.locator('.demo-badge').count(), 0, 'ошибка обычного режима не включает demo');
   await failurePage.unroute(`${normalBase}/api/v1/firewall/rules`);
@@ -227,14 +413,44 @@ try {
   assert.deepEqual(failureJsErrors, []);
   await failurePage.close();
 
+  // HTTPS обслуживает локальный rustls instance; сессия остаётся Secure/HttpOnly.
+  const tlsPage = await tlsContext.newPage();
+  const tlsErrors = [];
+  tlsPage.on('pageerror', error => tlsErrors.push(error.message));
+  tlsPage.on('console', message => {
+    const expectedAnonymousAuth =
+      message.type() === 'error' &&
+      /^Failed to load resource: the server responded with a status of 401\b/.test(message.text());
+    if (message.type() === 'error' && !expectedAnonymousAuth) tlsErrors.push(message.text());
+  });
+  await ensureLogin(tlsPage, tlsBase, testUsername, activePassword);
+  const tlsHealth = await tlsPage.request.get(`${tlsBase}/healthz`);
+  assert.equal(tlsHealth.status(), 200);
+  assert.match(tlsHealth.headers()['content-security-policy'], /wasm-unsafe-eval/);
+  const sessionCookie = (await tlsContext.cookies(tlsBase)).find(cookie => cookie.name === '__Host-lsg_session');
+  assert.ok(sessionCookie, 'HTTPS создаёт host-only __Host session cookie');
+  assert.equal(sessionCookie.httpOnly, true);
+  assert.equal(sessionCookie.secure, true);
+  assert.equal(sessionCookie.sameSite, 'Strict');
+  assert.equal(await tlsPage.evaluate(() => document.cookie.includes('lsg_session')), false);
+  const rejectedHost = await tlsPage.request.get(`${tlsBase}/healthz`, {
+    headers: { host: 'untrusted.invalid' },
+  });
+  assert.equal(rejectedHost.status(), 421);
+  assert.deepEqual(tlsErrors, []);
+  const tlsViolations = await tlsPage.evaluate(() => window.__lsgCspViolations || []);
+  cspViolations.push(...tlsViolations);
+
   const violations = await page.evaluate(() => window.__lsgCspViolations || []);
   cspViolations.push(...violations);
   assert.deepEqual(pageErrors, [], 'ошибок JavaScript и сообщений CSP быть не должно');
   assert.deepEqual(cspViolations, [], 'CSP не должна блокировать локальные ресурсы');
   assert.deepEqual(externalRequests, [], 'ресурсы интерфейса не должны загружаться с внешних origin');
   console.log('BROWSER_CHECKS=PASS');
+  console.log('HTTPS_REGRESSION=PASS');
   console.log(`RULES_API_TOTAL=${demo.rules.length}; INPUT=${demo.chains.map(chain => demo.rules.filter(rule => rule.chain_key === chain.key).length).join(',')}`);
   console.log(`SCREENSHOTS=${evidence}`);
 } finally {
+  await tlsContext.close();
   await browser.close();
 }

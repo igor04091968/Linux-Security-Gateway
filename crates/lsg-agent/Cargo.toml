@@ -7,3 +7,11 @@ rust-version.workspace = true
 
 [dependencies]
 lsg-ipc = { path = "../lsg-ipc" }
+tokio.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile = "=3.24.0"

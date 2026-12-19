@@ -1,0 +1,1206 @@
+//! Authentication, session, role, permission and audit primitives for LSG.
+
+use std::{
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    str::FromStr,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::{
+    SqlitePool,
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+};
+use subtle::ConstantTimeEq;
+
+pub const SESSION_ABSOLUTE_TTL_SECS: i64 = 8 * 60 * 60;
+pub const SESSION_IDLE_TTL_SECS: i64 = 30 * 60;
+pub const LOGIN_WINDOW_SECS: i64 = 10 * 60;
+pub const LOGIN_ATTEMPT_LIMIT: i64 = 5;
+pub const LOGIN_SOURCE_ATTEMPT_LIMIT: i64 = 60;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    SuperAdmin,
+    FirewallAdmin,
+    NetworkAdmin,
+    SecurityAuditor,
+    ReadOnly,
+}
+
+impl Role {
+    pub const ALL: [Self; 5] = [
+        Self::SuperAdmin,
+        Self::FirewallAdmin,
+        Self::NetworkAdmin,
+        Self::SecurityAuditor,
+        Self::ReadOnly,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SuperAdmin => "super_admin",
+            Self::FirewallAdmin => "firewall_admin",
+            Self::NetworkAdmin => "network_admin",
+            Self::SecurityAuditor => "security_auditor",
+            Self::ReadOnly => "read_only",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SuperAdmin => "SuperAdmin",
+            Self::FirewallAdmin => "FirewallAdmin",
+            Self::NetworkAdmin => "NetworkAdmin",
+            Self::SecurityAuditor => "SecurityAuditor",
+            Self::ReadOnly => "ReadOnly",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Result<Self, SecurityError> {
+        match value {
+            "super_admin" => Ok(Self::SuperAdmin),
+            "firewall_admin" => Ok(Self::FirewallAdmin),
+            "network_admin" => Ok(Self::NetworkAdmin),
+            "security_auditor" => Ok(Self::SecurityAuditor),
+            "read_only" => Ok(Self::ReadOnly),
+            _ => Err(SecurityError::InvalidRole),
+        }
+    }
+
+    pub fn permissions(self) -> &'static [Permission] {
+        use Permission::*;
+        match self {
+            Self::SuperAdmin => &[
+                ConfigView,
+                DiagnosticsView,
+                DraftCreate,
+                ConfigEdit,
+                ConfigValidate,
+                ConfigConfirm,
+                ConfigApply,
+                ConfigRestore,
+                UsersView,
+                UsersCreate,
+                UsersEdit,
+                UsersLock,
+                RolesView,
+                RolesAssign,
+                SessionsView,
+                SessionsRevoke,
+                AuditView,
+                AuthLogsView,
+            ],
+            Self::FirewallAdmin => &[
+                ConfigView,
+                DiagnosticsView,
+                DraftCreate,
+                ConfigEdit,
+                ConfigValidate,
+                ConfigConfirm,
+                ConfigApply,
+                ConfigRestore,
+            ],
+            Self::NetworkAdmin => &[
+                ConfigView,
+                DiagnosticsView,
+                DraftCreate,
+                ConfigEdit,
+                ConfigValidate,
+                ConfigConfirm,
+                ConfigApply,
+                ConfigRestore,
+            ],
+            Self::SecurityAuditor => &[
+                ConfigView,
+                DiagnosticsView,
+                RolesView,
+                AuditView,
+                AuthLogsView,
+            ],
+            Self::ReadOnly => &[ConfigView, DiagnosticsView],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    ConfigView,
+    DiagnosticsView,
+    DraftCreate,
+    ConfigEdit,
+    ConfigValidate,
+    ConfigConfirm,
+    ConfigApply,
+    ConfigRestore,
+    UsersView,
+    UsersCreate,
+    UsersEdit,
+    UsersLock,
+    RolesView,
+    RolesAssign,
+    SessionsView,
+    SessionsRevoke,
+    AuditView,
+    AuthLogsView,
+}
+
+impl Permission {
+    pub const ALL: [Self; 18] = [
+        Self::ConfigView,
+        Self::DiagnosticsView,
+        Self::DraftCreate,
+        Self::ConfigEdit,
+        Self::ConfigValidate,
+        Self::ConfigConfirm,
+        Self::ConfigApply,
+        Self::ConfigRestore,
+        Self::UsersView,
+        Self::UsersCreate,
+        Self::UsersEdit,
+        Self::UsersLock,
+        Self::RolesView,
+        Self::RolesAssign,
+        Self::SessionsView,
+        Self::SessionsRevoke,
+        Self::AuditView,
+        Self::AuthLogsView,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigView => "config.view",
+            Self::DiagnosticsView => "diagnostics.view",
+            Self::DraftCreate => "config.draft.create",
+            Self::ConfigEdit => "config.edit",
+            Self::ConfigValidate => "config.validate",
+            Self::ConfigConfirm => "config.confirm",
+            Self::ConfigApply => "config.apply",
+            Self::ConfigRestore => "config.restore",
+            Self::UsersView => "users.view",
+            Self::UsersCreate => "users.create",
+            Self::UsersEdit => "users.edit",
+            Self::UsersLock => "users.lock",
+            Self::RolesView => "roles.view",
+            Self::RolesAssign => "roles.assign",
+            Self::SessionsView => "sessions.view",
+            Self::SessionsRevoke => "sessions.revoke",
+            Self::AuditView => "audit.view",
+            Self::AuthLogsView => "auth_logs.view",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserView {
+    pub user_id: String,
+    pub username: String,
+    pub role: Role,
+    pub enabled: bool,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Principal {
+    pub user_id: String,
+    pub username: String,
+    pub role: Role,
+}
+
+impl Principal {
+    pub fn allows(&self, permission: Permission) -> bool {
+        self.role.permissions().contains(&permission)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionView {
+    pub session_id: String,
+    pub username: String,
+    pub source: String,
+    pub user_agent: String,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    pub expires_at: i64,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditEvent {
+    pub event_id: String,
+    pub request_id: String,
+    pub occurred_at: String,
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub role: Option<Role>,
+    pub source: String,
+    pub operation: String,
+    pub object: String,
+    pub result: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LoginGrant {
+    pub principal: Principal,
+    pub session_id: String,
+    pub token: String,
+    pub csrf_token: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SecurityError {
+    #[error("database operation failed")]
+    Database(#[from] sqlx::Error),
+    #[error("database schema migration failed")]
+    Migration(#[from] sqlx::migrate::MigrateError),
+    #[error("password hashing failed")]
+    Password,
+    #[error("initial administrator already exists")]
+    AlreadyInitialized,
+    #[error("invalid username or password policy")]
+    InvalidInput,
+    #[error("invalid role")]
+    InvalidRole,
+    #[error("user not found")]
+    NotFound,
+    #[error("last active SuperAdmin cannot be disabled or demoted")]
+    LastSuperAdmin,
+    #[error("invalid current password")]
+    InvalidCurrentPassword,
+}
+
+#[derive(Clone)]
+pub struct SecurityStore {
+    pool: SqlitePool,
+}
+
+impl SecurityStore {
+    pub async fn connect(database_url: &str) -> Result<Self, SecurityError> {
+        let options = SqliteConnectOptions::from_str(database_url)
+            .map_err(|_| SecurityError::InvalidInput)?
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        if let Some(filename) = database_filename(database_url) {
+            let path = std::path::PathBuf::from(filename);
+            let parent = path.parent().ok_or(SecurityError::InvalidInput)?;
+            std::fs::create_dir_all(parent).map_err(|_| SecurityError::InvalidInput)?;
+            let metadata = std::fs::metadata(parent).map_err(|_| SecurityError::InvalidInput)?;
+            if metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(SecurityError::InvalidInput);
+            }
+            if metadata.mode() & 0o077 != 0 {
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                    .map_err(|_| SecurityError::InvalidInput)?;
+            }
+            if !path.exists() {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&path)
+                    .map_err(|_| SecurityError::InvalidInput)?;
+            } else {
+                let file = std::fs::metadata(&path).map_err(|_| SecurityError::InvalidInput)?;
+                if file.uid() != unsafe { libc::geteuid() } {
+                    return Err(SecurityError::InvalidInput);
+                }
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|_| SecurityError::InvalidInput)?;
+            }
+        }
+        let pool = SqlitePoolOptions::new()
+            .max_connections(if database_url == "sqlite::memory:" {
+                1
+            } else {
+                5
+            })
+            .connect_with(options)
+            .await?;
+        sqlx::migrate!("./migrations").run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    pub async fn initialize_admin(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<(), SecurityError> {
+        validate_credentials(username, password)?;
+        let mut tx = self.pool.begin().await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *tx)
+            .await?;
+        if count != 0 {
+            return Err(SecurityError::AlreadyInitialized);
+        }
+        let hash = password_hash(password)?;
+        sqlx::query("INSERT INTO users(user_id, username, password_hash, role, enabled) VALUES (?, ?, ?, 'super_admin', 1)")
+            .bind(random_id()).bind(username).bind(hash).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn create_user(
+        &self,
+        username: &str,
+        password: &str,
+        role: Role,
+    ) -> Result<UserView, SecurityError> {
+        validate_credentials(username, password)?;
+        let user_id = random_id();
+        let hash = password_hash(password)?;
+        sqlx::query("INSERT INTO users(user_id, username, password_hash, role, enabled) VALUES (?, ?, ?, ?, 1)")
+            .bind(&user_id).bind(username).bind(hash).bind(role.as_str())
+            .execute(&self.pool).await?;
+        self.get_user(&user_id)
+            .await?
+            .ok_or(SecurityError::NotFound)
+    }
+
+    pub async fn get_user(&self, id: &str) -> Result<Option<UserView>, SecurityError> {
+        let row = sqlx::query_as::<_, (String, String, String, i64, String)>(
+            "SELECT user_id, username, role, enabled, created_at FROM users WHERE user_id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|(user_id, username, role, enabled, created_at)| {
+            Ok(UserView {
+                user_id,
+                username,
+                role: Role::from_db(&role)?,
+                enabled: enabled != 0,
+                created_at,
+            })
+        })
+        .transpose()
+    }
+
+    pub async fn list_users(&self) -> Result<Vec<UserView>, SecurityError> {
+        let rows = sqlx::query_as::<_, (String, String, String, i64, String)>(
+            "SELECT user_id, username, role, enabled, created_at FROM users ORDER BY username COLLATE NOCASE")
+            .fetch_all(&self.pool).await?;
+        rows.into_iter()
+            .map(|(user_id, username, role, enabled, created_at)| {
+                Ok(UserView {
+                    user_id,
+                    username,
+                    role: Role::from_db(&role)?,
+                    enabled: enabled != 0,
+                    created_at,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn set_role(&self, user_id: &str, role: Role) -> Result<UserView, SecurityError> {
+        let mut tx = self.pool.begin().await?;
+        let current =
+            sqlx::query_as::<_, (String, i64)>("SELECT role, enabled FROM users WHERE user_id = ?")
+                .bind(user_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(SecurityError::NotFound)?;
+        if current.0 == Role::SuperAdmin.as_str() && current.1 != 0 && role != Role::SuperAdmin {
+            ensure_another_super_admin(&mut tx, user_id).await?;
+        }
+        sqlx::query("UPDATE users SET role = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ?")
+            .bind(role.as_str()).bind(user_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        self.get_user(user_id).await?.ok_or(SecurityError::NotFound)
+    }
+
+    pub async fn set_enabled(
+        &self,
+        user_id: &str,
+        enabled: bool,
+    ) -> Result<UserView, SecurityError> {
+        let mut tx = self.pool.begin().await?;
+        let (role, current_enabled) =
+            sqlx::query_as::<_, (String, i64)>("SELECT role, enabled FROM users WHERE user_id = ?")
+                .bind(user_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(SecurityError::NotFound)?;
+        if !enabled && current_enabled != 0 && role == Role::SuperAdmin.as_str() {
+            ensure_another_super_admin(&mut tx, user_id).await?;
+        }
+        sqlx::query("UPDATE users SET enabled = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE user_id = ?")
+            .bind(i64::from(enabled)).bind(user_id).execute(&mut *tx).await?;
+        if !enabled {
+            sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        self.get_user(user_id).await?.ok_or(SecurityError::NotFound)
+    }
+
+    pub async fn login(
+        &self,
+        username: &str,
+        password: &str,
+        source: &str,
+        user_agent: &str,
+    ) -> Result<Option<LoginGrant>, LoginError> {
+        let now = unix_time();
+        let username_key = username
+            .trim()
+            .chars()
+            .take(64)
+            .collect::<String>()
+            .to_lowercase();
+        self.reserve_login_attempt(&username_key, source, now)
+            .await?;
+        if username.trim().len() > 64 || password.len() > 1024 || password.chars().count() > 256 {
+            verify_dummy("bounded-invalid-login-input")?;
+            return Ok(None);
+        }
+        let row = sqlx::query_as::<_, (String, String, String, i64)>(
+            "SELECT user_id, username, password_hash, enabled FROM users WHERE username = ? COLLATE NOCASE")
+            .bind(&username_key).fetch_optional(&self.pool).await.map_err(SecurityError::Database)?;
+        let Some((user_id, canonical_name, encoded_hash, enabled)) = row else {
+            let _ = verify_dummy(password);
+            return Ok(None);
+        };
+        let valid = password_verify(password, &encoded_hash)?;
+        if !valid || enabled == 0 {
+            return Ok(None);
+        }
+        let role_name: String = sqlx::query_scalar("SELECT role FROM users WHERE user_id = ?")
+            .bind(&user_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(SecurityError::Database)?;
+        let role = Role::from_db(&role_name).map_err(LoginError::Security)?;
+        sqlx::query("DELETE FROM login_attempts WHERE username_key = ? AND source = ?")
+            .bind(&username_key)
+            .bind(source)
+            .execute(&self.pool)
+            .await
+            .map_err(SecurityError::Database)?;
+        let token = random_secret();
+        let csrf_token = random_secret();
+        let session_id = random_id();
+        let expires_at = now + SESSION_ABSOLUTE_TTL_SECS;
+        sqlx::query("INSERT INTO sessions(session_id,user_id,token_hash,csrf_token,source,user_agent,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)")
+            .bind(&session_id).bind(&user_id).bind(token_hash(&token)).bind(&csrf_token)
+            .bind(source).bind(safe_user_agent(user_agent)).bind(now).bind(now).bind(expires_at)
+            .execute(&self.pool).await.map_err(SecurityError::Database)?;
+        Ok(Some(LoginGrant {
+            principal: Principal {
+                user_id,
+                username: canonical_name,
+                role,
+            },
+            session_id,
+            token,
+            csrf_token,
+            expires_at,
+        }))
+    }
+
+    async fn reserve_login_attempt(
+        &self,
+        username: &str,
+        source: &str,
+        now: i64,
+    ) -> Result<(), LoginError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(SecurityError::Database)?;
+        sqlx::query("DELETE FROM login_attempts WHERE attempted_at <= ?")
+            .bind(now - LOGIN_WINDOW_SECS)
+            .execute(&mut *transaction)
+            .await
+            .map_err(SecurityError::Database)?;
+        let recent: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_attempts WHERE username_key = ? AND source = ? AND attempted_at > ?")
+            .bind(username).bind(source).bind(now - LOGIN_WINDOW_SECS)
+            .fetch_one(&mut *transaction).await.map_err(SecurityError::Database)?;
+        let recent_from_source: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM login_attempts WHERE source = ? AND attempted_at > ?",
+        )
+        .bind(source)
+        .bind(now - LOGIN_WINDOW_SECS)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(SecurityError::Database)?;
+        if recent >= LOGIN_ATTEMPT_LIMIT || recent_from_source >= LOGIN_SOURCE_ATTEMPT_LIMIT {
+            transaction
+                .rollback()
+                .await
+                .map_err(SecurityError::Database)?;
+            return Err(LoginError::RateLimited);
+        }
+        sqlx::query("INSERT INTO login_attempts(username_key,source,attempted_at) VALUES(?,?,?)")
+            .bind(username)
+            .bind(source)
+            .bind(now)
+            .execute(&mut *transaction)
+            .await
+            .map_err(SecurityError::Database)?;
+        transaction
+            .commit()
+            .await
+            .map_err(SecurityError::Database)?;
+        Ok(())
+    }
+
+    pub async fn principal_for_token(
+        &self,
+        token: &str,
+    ) -> Result<Option<(Principal, String, String)>, SecurityError> {
+        let now = unix_time();
+        let row = sqlx::query_as::<_, (String, String, String, String, String, i64, i64)>(
+            "SELECT s.session_id, s.csrf_token, u.user_id, u.username, u.role, s.expires_at, s.last_seen_at FROM sessions s JOIN users u ON u.user_id=s.user_id WHERE s.token_hash=? AND u.enabled=1")
+            .bind(token_hash(token)).fetch_optional(&self.pool).await?;
+        let Some((session_id, csrf, user_id, username, role, expires, last_seen)) = row else {
+            return Ok(None);
+        };
+        if expires <= now || last_seen <= now - SESSION_IDLE_TTL_SECS {
+            sqlx::query("DELETE FROM sessions WHERE session_id=?")
+                .bind(session_id)
+                .execute(&self.pool)
+                .await?;
+            return Ok(None);
+        }
+        sqlx::query("UPDATE sessions SET last_seen_at=? WHERE session_id=?")
+            .bind(now)
+            .bind(&session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(Some((
+            Principal {
+                user_id,
+                username,
+                role: Role::from_db(&role)?,
+            },
+            session_id,
+            csrf,
+        )))
+    }
+
+    pub fn verify_csrf(expected: &str, supplied: &str) -> bool {
+        expected.as_bytes().ct_eq(supplied.as_bytes()).into()
+    }
+
+    pub async fn logout(&self, session_id: &str) -> Result<(), SecurityError> {
+        sqlx::query("DELETE FROM sessions WHERE session_id=?")
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn change_password(
+        &self,
+        user_id: &str,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), SecurityError> {
+        validate_password(new_password)?;
+        let current_hash: String =
+            sqlx::query_scalar("SELECT password_hash FROM users WHERE user_id=? AND enabled=1")
+                .bind(user_id)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(SecurityError::NotFound)?;
+        if !password_verify(current_password, &current_hash)? {
+            return Err(SecurityError::InvalidCurrentPassword);
+        }
+        let next_hash = password_hash(new_password)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE users SET password_hash=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE user_id=?")
+            .bind(next_hash).bind(user_id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id=?")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn sessions(
+        &self,
+        owner: Option<&str>,
+        current_session: &str,
+    ) -> Result<Vec<SessionView>, SecurityError> {
+        let rows = if let Some(owner) = owner {
+            sqlx::query_as::<_, (String,String,String,String,i64,i64,i64)>("SELECT s.session_id,u.username,s.source,s.user_agent,s.created_at,s.last_seen_at,s.expires_at FROM sessions s JOIN users u ON u.user_id=s.user_id WHERE s.user_id=? AND s.expires_at>? ORDER BY s.created_at DESC")
+                .bind(owner).bind(unix_time()).fetch_all(&self.pool).await?
+        } else {
+            sqlx::query_as::<_, (String,String,String,String,i64,i64,i64)>("SELECT s.session_id,u.username,s.source,s.user_agent,s.created_at,s.last_seen_at,s.expires_at FROM sessions s JOIN users u ON u.user_id=s.user_id WHERE s.expires_at>? ORDER BY s.created_at DESC")
+                .bind(unix_time()).fetch_all(&self.pool).await?
+        };
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    session_id,
+                    username,
+                    source,
+                    user_agent,
+                    created_at,
+                    last_seen_at,
+                    expires_at,
+                )| SessionView {
+                    current: session_id == current_session,
+                    session_id,
+                    username,
+                    source,
+                    user_agent,
+                    created_at,
+                    last_seen_at,
+                    expires_at,
+                },
+            )
+            .collect())
+    }
+
+    pub async fn revoke_session(
+        &self,
+        session_id: &str,
+        owner: Option<&str>,
+    ) -> Result<(), SecurityError> {
+        let result = if let Some(owner) = owner {
+            sqlx::query("DELETE FROM sessions WHERE session_id=? AND user_id=?")
+                .bind(session_id)
+                .bind(owner)
+                .execute(&self.pool)
+                .await?
+        } else {
+            sqlx::query("DELETE FROM sessions WHERE session_id=?")
+                .bind(session_id)
+                .execute(&self.pool)
+                .await?
+        };
+        if result.rows_affected() == 0 {
+            return Err(SecurityError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn audit(
+        &self,
+        limit: i64,
+        auth_only: bool,
+    ) -> Result<Vec<AuditEvent>, SecurityError> {
+        let bounded = limit.clamp(1, 500);
+        let rows = if auth_only {
+            sqlx::query_as::<_, (String,String,String,Option<String>,Option<String>,Option<String>,String,String,String,String,Option<String>)>("SELECT event_id,request_id,occurred_at,user_id,username,role,source,operation,object,result,reason FROM audit_events WHERE operation LIKE 'auth.%' ORDER BY occurred_at DESC LIMIT ?")
+                .bind(bounded).fetch_all(&self.pool).await?
+        } else {
+            sqlx::query_as::<_, (String,String,String,Option<String>,Option<String>,Option<String>,String,String,String,String,Option<String>)>("SELECT event_id,request_id,occurred_at,user_id,username,role,source,operation,object,result,reason FROM audit_events ORDER BY occurred_at DESC LIMIT ?")
+                .bind(bounded).fetch_all(&self.pool).await?
+        };
+        rows.into_iter()
+            .map(
+                |(
+                    event_id,
+                    request_id,
+                    occurred_at,
+                    user_id,
+                    username,
+                    role,
+                    source,
+                    operation,
+                    object,
+                    result,
+                    reason,
+                )| {
+                    Ok(AuditEvent {
+                        event_id,
+                        request_id,
+                        occurred_at,
+                        user_id,
+                        username,
+                        role: role.as_deref().map(Role::from_db).transpose()?,
+                        source,
+                        operation,
+                        object,
+                        result,
+                        reason,
+                    })
+                },
+            )
+            .collect()
+    }
+
+    // These parameters intentionally match the structured audit event fields.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_audit(
+        &self,
+        request_id: &str,
+        principal: Option<&Principal>,
+        source: &str,
+        operation: &str,
+        object: &str,
+        result: &str,
+        reason: Option<&str>,
+    ) -> Result<(), SecurityError> {
+        let role = principal.map(|p| p.role.as_str());
+        let user_id = principal.map(|p| p.user_id.as_str());
+        let username = principal.map(|p| p.username.as_str());
+        sqlx::query("INSERT INTO audit_events(event_id,request_id,user_id,username,role,source,operation,object,result,reason) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .bind(random_id()).bind(request_id).bind(user_id).bind(username).bind(role).bind(source)
+            .bind(operation).bind(object).bind(result).bind(reason.map(|r| r.chars().take(240).collect::<String>()))
+            .execute(&self.pool).await?;
+        Ok(())
+    }
+
+    pub async fn user_count(&self) -> Result<i64, SecurityError> {
+        Ok(sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&self.pool)
+            .await?)
+    }
+}
+
+fn database_filename(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("sqlite://")?;
+    let file = rest.split('?').next()?;
+    (!file.is_empty() && file != ":memory:").then_some(file)
+}
+
+#[derive(Debug)]
+pub enum LoginError {
+    RateLimited,
+    Security(SecurityError),
+}
+
+impl From<SecurityError> for LoginError {
+    fn from(error: SecurityError) -> Self {
+        Self::Security(error)
+    }
+}
+
+async fn ensure_another_super_admin(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    current_id: &str,
+) -> Result<(), SecurityError> {
+    let others: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users WHERE role='super_admin' AND enabled=1 AND user_id<>?",
+    )
+    .bind(current_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if others == 0 {
+        Err(SecurityError::LastSuperAdmin)
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_credentials(username: &str, password: &str) -> Result<(), SecurityError> {
+    let name = username.trim();
+    if name.len() < 3
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err(SecurityError::InvalidInput);
+    }
+    validate_password(password)
+}
+
+fn validate_password(password: &str) -> Result<(), SecurityError> {
+    let chars = password.chars().count();
+    if !(14..=256).contains(&chars) {
+        return Err(SecurityError::InvalidInput);
+    }
+    Ok(())
+}
+
+fn password_hash(password: &str) -> Result<String, SecurityError> {
+    let salt = argon2::password_hash::SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|_| SecurityError::Password)
+}
+
+fn password_verify(password: &str, encoded: &str) -> Result<bool, SecurityError> {
+    let parsed = PasswordHash::new(encoded).map_err(|_| SecurityError::Password)?;
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok())
+}
+
+fn verify_dummy(password: &str) -> Result<(), SecurityError> {
+    use std::sync::OnceLock;
+    static DUMMY: OnceLock<Result<String, ()>> = OnceLock::new();
+    let hash = DUMMY
+        .get_or_init(|| password_hash("this-is-not-an-account-secret").map_err(|_| ()))
+        .as_ref()
+        .map_err(|_| SecurityError::Password)?;
+    let _ = password_verify(password, hash)?;
+    Ok(())
+}
+
+fn random_secret() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn random_id() -> String {
+    let mut bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn token_hash(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+fn unix_time() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .min(i64::MAX as u64) as i64
+}
+pub fn unix_time_public() -> i64 {
+    unix_time()
+}
+pub fn new_request_id() -> String {
+    random_id()
+}
+fn safe_user_agent(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn store() -> SecurityStore {
+        SecurityStore::connect("sqlite::memory:").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn initial_admin_is_explicit_unique_and_password_is_argon2id() {
+        let db = store().await;
+        assert_eq!(db.user_count().await.unwrap(), 0);
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        assert!(matches!(
+            db.initialize_admin("second", "a-long-test-password-42")
+                .await,
+            Err(SecurityError::AlreadyInitialized)
+        ));
+        let encoded: String = sqlx::query_scalar("SELECT password_hash FROM users")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert!(encoded.starts_with("$argon2id$v=19$"));
+        assert!(!encoded.contains("a-long-test-password-42"));
+    }
+
+    #[tokio::test]
+    async fn successful_login_issues_rotated_opaque_session_and_csrf_tokens() {
+        let db = store().await;
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        let one = db
+            .login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        let two = db
+            .login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(one.token, two.token);
+        assert_ne!(one.session_id, two.session_id);
+        assert_ne!(one.csrf_token, two.csrf_token);
+        assert_eq!(
+            db.principal_for_token(&one.token)
+                .await
+                .unwrap()
+                .unwrap()
+                .0
+                .role,
+            Role::SuperAdmin
+        );
+        assert!(SecurityStore::verify_csrf(&one.csrf_token, &one.csrf_token));
+        assert!(!SecurityStore::verify_csrf(
+            &one.csrf_token,
+            &two.csrf_token
+        ));
+    }
+
+    #[tokio::test]
+    async fn session_absolute_and_idle_expiry_and_logout_are_server_enforced() {
+        let db = store().await;
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        let grant = db
+            .login("owner", "a-long-test-password-42", "local", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        db.logout(&grant.session_id).await.unwrap();
+        assert!(
+            db.principal_for_token(&grant.token)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let expired = db
+            .login("owner", "a-long-test-password-42", "local", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        sqlx::query("UPDATE sessions SET last_seen_at=? WHERE session_id=?")
+            .bind(unix_time() - SESSION_IDLE_TTL_SECS - 1)
+            .bind(&expired.session_id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert!(
+            db.principal_for_token(&expired.token)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let absolute_expired = db
+            .login("owner", "a-long-test-password-42", "local", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        sqlx::query("UPDATE sessions SET expires_at=? WHERE session_id=?")
+            .bind(unix_time() - 1)
+            .bind(&absolute_expired.session_id)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert!(
+            db.principal_for_token(&absolute_expired.token)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn disabling_non_admin_revokes_their_sessions_and_ownership_is_scoped() {
+        let db = store().await;
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        let user = db
+            .create_user("viewer", "viewer-password-123", Role::ReadOnly)
+            .await
+            .unwrap();
+        let grant = db
+            .login("viewer", "viewer-password-123", "local", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            db.revoke_session(&grant.session_id, Some("other-user"))
+                .await,
+            Err(SecurityError::NotFound)
+        ));
+        db.set_enabled(&user.user_id, false).await.unwrap();
+        assert!(
+            db.principal_for_token(&grant.token)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.login("viewer", "viewer-password-123", "local", "test")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn persistent_database_files_are_private() {
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("private.sqlite3");
+        let url = format!("sqlite://{}", db_path.display());
+        let db = SecurityStore::connect(&url).await.unwrap();
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        let metadata = std::fs::metadata(&db_path).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn brute_force_limiter_and_disabled_account_deny_login() {
+        let db = store().await;
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        for i in 0..LOGIN_ATTEMPT_LIMIT {
+            assert!(
+                db.login("owner", "wrong-password", &format!("source{i}"), "test")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        for _ in 0..LOGIN_ATTEMPT_LIMIT {
+            let _ = db
+                .login("owner", "wrong-password", "127.0.0.1", "test")
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            db.login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+                .await,
+            Err(LoginError::RateLimited)
+        ));
+
+        let other = store().await;
+        other
+            .initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        for index in 0..LOGIN_SOURCE_ATTEMPT_LIMIT {
+            other
+                .reserve_login_attempt(&format!("unknown{index}"), "127.0.0.1", unix_time())
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            other
+                .login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+                .await,
+            Err(LoginError::RateLimited)
+        ));
+    }
+
+    #[tokio::test]
+    async fn concurrent_login_attempts_cannot_race_past_the_rate_limit() {
+        let db = store().await;
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        let mut attempts = Vec::new();
+        for _ in 0..8 {
+            let db = db.clone();
+            attempts.push(tokio::spawn(async move {
+                db.login("owner", "wrong-password", "127.0.0.1", "test")
+                    .await
+            }));
+        }
+        let mut rejected_credentials = 0;
+        let mut rate_limited = 0;
+        for attempt in attempts {
+            match attempt.await.unwrap() {
+                Ok(None) => rejected_credentials += 1,
+                Ok(Some(_)) => panic!("wrong credentials unexpectedly authenticated"),
+                Err(LoginError::RateLimited) => rate_limited += 1,
+                Err(LoginError::Security(_)) => panic!("database error during rate limit test"),
+            }
+        }
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM login_attempts WHERE username_key='owner' AND source='127.0.0.1'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(rows, LOGIN_ATTEMPT_LIMIT);
+        assert_eq!(rejected_credentials, LOGIN_ATTEMPT_LIMIT as usize);
+        assert_eq!(rate_limited, 3);
+    }
+
+    #[tokio::test]
+    async fn password_change_revokes_every_session_and_last_admin_is_protected() {
+        let db = store().await;
+        db.initialize_admin("owner", "a-long-test-password-42")
+            .await
+            .unwrap();
+        let user = db.list_users().await.unwrap().remove(0);
+        let one = db
+            .login("owner", "a-long-test-password-42", "local", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        let two = db
+            .login("owner", "a-long-test-password-42", "local", "test")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            db.set_enabled(&user.user_id, false).await,
+            Err(SecurityError::LastSuperAdmin)
+        ));
+        assert!(matches!(
+            db.set_role(&user.user_id, Role::ReadOnly).await,
+            Err(SecurityError::LastSuperAdmin)
+        ));
+        db.change_password(
+            &user.user_id,
+            "a-long-test-password-42",
+            "another-long-test-password-43",
+        )
+        .await
+        .unwrap();
+        assert!(db.principal_for_token(&one.token).await.unwrap().is_none());
+        assert!(db.principal_for_token(&two.token).await.unwrap().is_none());
+        assert!(
+            db.login("owner", "another-long-test-password-43", "local", "test")
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn role_permission_matrix_defaults_to_no_unknown_permission() {
+        assert_eq!(Permission::ALL.len(), 18);
+        for role in Role::ALL {
+            assert!(role.permissions().len() <= Permission::ALL.len());
+        }
+        assert!(
+            !Role::ReadOnly
+                .permissions()
+                .contains(&Permission::UsersCreate)
+        );
+        assert!(
+            Role::SecurityAuditor
+                .permissions()
+                .contains(&Permission::AuditView)
+        );
+        assert!(
+            !Role::FirewallAdmin
+                .permissions()
+                .contains(&Permission::UsersLock)
+        );
+    }
+}
