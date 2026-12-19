@@ -1,0 +1,11 @@
+{
+  "name": "lsg-browser-tests",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "test": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.59.1"
+  }
+}

@@ -1,0 +1,56 @@
+#!/bin/busybox sh
+# shellcheck shell=dash
+set -eu
+[ "$$" = 1 ] || exit 1
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+grep -qw gateway_lab=1 /proc/cmdline || exit 1
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+trap 'echo GUEST_FAILED; poweroff -f' EXIT
+insmod /nfnetlink.ko
+insmod /nf_tables.ko
+nft -f /deny.nft
+nft list table inet gateway | grep -q 'policy drop'
+echo EARLY_DENY
+ip link set lo up
+mkdir -p /run/gateway/engine /run/gateway/agent /tmp
+cd /run/gateway
+ln -s /static static
+chmod 711 engine agent
+chown 1101:1101 engine
+umask 077
+as_engine(){ /setpriv --reuid=1101 --regid=1101 --groups=1102 --bounding-set=-all --no-new-privs /gateway "$@"; }
+pw=$(head -c 32 /dev/urandom|base64)
+printf '%s\n%s\n' "$pw" "$(head -c 32 /dev/urandom|base64)" |as_engine init
+cp engine/signing.pub agent/engine.pub
+/gateway agent &
+agent_pid=$!
+as_engine engine &
+/setpriv --reuid=1102 --regid=1102 --clear-groups --bounding-set=-all --no-new-privs /gateway web &
+api=$!
+sleep 1
+grep -Eq '^CapBnd:[[:space:]]+0+$' /proc/$api/status
+grep -Eq '^Uid:[[:space:]]+1102' /proc/$api/status
+test "$(hostname)" = gateway
+url=http://127.0.0.1:17841
+call(){
+ printf %s "$1" | /curl -fsS --max-time 10 -b /tmp/cookie -c /tmp/cookie -H "Origin: $url" -H "X-Gateway: 1" -H 'Content-Type: application/json' --data-binary @- "$url/api/v1"
+}
+call "{\"op\":\"Login\",\"login\":\"admin\",\"password\":\"$pw\"}" |grep -q '"ok":true'
+call '{"op":"Apply","base":0,"name":"vm-edge"}'|grep -q '"observed":"vm-edge"'
+test "$(hostname)" = vm-edge
+echo GUEST_APPLY
+kill "$agent_pid"
+wait "$agent_pid" || true
+/gateway agent &
+sleep 1
+test "$(hostname)" = gateway
+call '{"op":"Status"}'|grep -q '"pending":null'
+nft list table inet gateway | grep -q 'policy drop'
+# shellcheck disable=SC1091
+. /guest-network
+echo GUEST_PASS
+trap - EXIT
+poweroff -f

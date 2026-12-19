@@ -1,0 +1,46 @@
+# shellcheck shell=dash
+# Sourced only by PID 1 after the no-NIC guest has installed its deny policy.
+[ "$$" = 1 ] && grep -qw gateway_lab=1 /proc/cmdline || exit 1
+[ "$(ls /sys/class/net)" = lo ] || exit 1
+insmod /veth.ko
+mkdir -p /var /run/netns
+ln -s /run /var/run
+mount -t tmpfs tmpfs /run/netns
+for n in 1 2;do
+ /ip netns add "client$n"
+ /ip link add "lab$n" type veth peer name "peer$n"
+ /ip link set "peer$n" netns "client$n"
+ /ip link set "lab$n" address "02:00:00:00:0$n:01" up
+ /ip -n "client$n" link set "peer$n" address "02:00:00:00:0$n:02" up
+ for prefix in "10.203.$n." "2001:db8:$n::";do
+  case "$prefix" in
+   *:) bits=64; set -- nodad ;;
+   *) bits=24; set -- ;;
+  esac
+  /ip addr add "${prefix}1/$bits" dev "lab$n" "$@"
+  /ip -n "client$n" addr add "${prefix}2/$bits" dev "peer$n" "$@"
+  /ip neigh replace "${prefix}2" lladdr "02:00:00:00:0$n:02" nud permanent dev "lab$n"
+  /ip -n "client$n" neigh replace "${prefix}1" lladdr "02:00:00:00:0$n:01" nud permanent dev "peer$n"
+  /ip -n "client$n" route add default via "${prefix}1"
+ done
+done
+echo 1 >/proc/sys/net/ipv4/ip_forward
+echo 1 >/proc/sys/net/ipv6/conf/all/forwarding
+probe(){
+ /ip netns exec client1 /bin/busybox "$1" -c 1 -W 1 "$2" >/dev/null
+}
+deny_probes(){
+ if probe ping 10.203.2.2 || probe ping6 2001:db8:2::2; then
+  echo FORWARD_LEAK
+  exit 1
+ fi
+}
+deny_probes
+# Positive control is limited to this pair of in-guest links.
+nft 'add rule inet gateway forward iifname "lab1" oifname "lab2" accept'
+nft 'add rule inet gateway forward iifname "lab2" oifname "lab1" accept'
+probe ping 10.203.2.2
+probe ping6 2001:db8:2::2
+nft flush chain inet gateway forward
+deny_probes
+echo GUEST_DUAL_STACK_DENY_PASS

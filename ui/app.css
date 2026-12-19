@@ -1,0 +1,33 @@
+*{box-sizing:border-box}
+body{margin:0;background:#edf1f5;color:#182b3d;font:16px/1.5 system-ui,sans-serif}
+header{background:#172a3d;border-bottom:4px solid #148477;color:white}
+main,nav{max-width:1160px;margin:auto;padding:0 20px}
+nav,.row{display:flex;align-items:center;gap:1em;flex-wrap:wrap}
+nav{min-height:60px;padding-block:10px}
+nav strong{font-size:19px;margin-right:auto}
+nav a,.link{color:white;text-decoration:underline;background:none;padding:6px}
+nav a:hover,.link:hover{background:#354a60}
+.crumb,small{color:#455c71}
+.crumb{margin:22px 0 0}
+h1{font-size:26px;margin:6px 0 20px}
+.row{justify-content:space-between}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:20px;align-items:start}
+.grid>*{min-width:0}
+section{margin-bottom:20px;background:white;border:1px solid #c6d1db;border-radius:5px;padding:20px;overflow-wrap:anywhere;box-shadow:0 2px 3px #162b3c09}
+h2{font-size:17px;background:#314962;color:white;margin:-20px -20px 14px;padding:10px 20px;border-radius:4px 4px 0 0}
+.signin{max-width:430px;margin:8vh auto;border-top:4px solid #08786d;padding:30px}
+label,small{display:block;margin:10px 0;font-weight:600}
+small{font-weight:400}
+input,textarea{display:block;margin:5px 0;width:100%;font:inherit;border:1px solid #687c8d;border-radius:4px;padding:8px;color:inherit}
+button{color:white;background:#06675d;font:inherit;font-weight:600;padding:9px 16px;cursor:pointer;border:none;border-radius:4px;margin:5px 6px 5px 0}
+button:hover{background:#004b45}
+.light{color:#153449;background:#e2ebf1;border:1px solid #718695}
+.light:hover{background:#c9dae6}
+:focus-visible{outline:3px solid #bd5600;outline-offset:3px}
+nav :focus-visible{outline-color:#ffce6b}
+dl{display:grid;grid-template-columns:45% 55%}
+dt,dd,td,th{margin:0;padding:8px 4px;border-bottom:1px solid #dfe5eb;text-align:left}
+dd{font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14px}
+aside,[role=status]:not(:empty){margin:12px 0;padding:14px;background:#fff2cf;border-left:4px solid #9a6200}
+@media(max-width:850px){.grid{display:block}main,nav{padding-inline:12px}nav strong{width:100%}td,th{font-size:13px}table{table-layout:fixed}button{max-width:100%}}

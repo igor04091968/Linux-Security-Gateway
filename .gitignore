@@ -1,0 +1,38 @@
+# Rust and frontend build output
+/target/
+/dist/
+/ui/dist/
+/crates/lsg-web/dist/
+/browser-tests/node_modules/
+
+# Runtime state, local databases, logs, and backups
+/var/
+/run/
+/backups/
+/data/
+/.lab/
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.log
+*.log.*
+
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets.*
+credentials.*
+
+# Editor and temporary files
+*.swp
+*.swo
+*~
+.DS_Store

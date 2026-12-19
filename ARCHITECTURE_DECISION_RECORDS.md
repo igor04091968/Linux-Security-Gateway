@@ -1,0 +1,68 @@
+# Архитектурные решения
+
+Статус: решения и предложения TASK-000 / TASK-000.1. Этот журнал не разрешает реализацию или изменения production.
+
+## ADR-001 · Standalone-приложение для Debian/Ubuntu
+
+**Статус:** принято владельцем в ADDENDUM-001. **Дата решения:** 2026-12-19.
+
+Поставлять нативное приложение для уже установленной Debian/Ubuntu в виде DEB-пакетов и управлять собственными службами через systemd. Не выпускать отдельную ОС, ISO, appliance, обязательные контейнеры и не требовать переустановки. Сервисы шлюза остаются независимыми опциональными модулями. Соблюдать пути и основные units, указанные владельцем в `STANDALONE_ARCHITECTURE.md`. Первый запуск только Discovery/Read-only. Запреты ADDENDUM-001 и явная передача владения обязательны.
+
+## ADR-002 · Разделение непривилегированного API и агента
+
+**Статус:** архитектурное предложение; принять вместе с архитектурным gate.
+
+Axum работает без root и capabilities. Leptos/WASM UI отдаётся на заданном адресе/порту; существующий reverse proxy остаётся под управлением оператора. Отдельный локальный агент — единственный путь к привилегированным операциям и самостоятельно перепроверяет полномочия, scope, revision и schema. Он предоставляет типизированный Unix socket API, а не shell или произвольную запись файлов. Ownership для интерфейсов и служб по умолчанию read-only.
+
+## ADR-003 · nftables-rs 0.6.3 остаётся условным кандидатом
+
+**Статус:** `CONDITIONAL` по ADDENDUM-002; зависимость Cargo не утверждена.
+
+Библиотека применяется только как типизированная проекция известного подмножества. Первичным представлением остаётся raw JSON, неизвестные объекты доступны для чтения, но редактирование запрещено. Обязательный путь: `Raw JSON Snapshot → Typed Projection → LSG Domain Model → Scoped ChangeSet → Validation → Apply → Verification`. Запрещены полная пересериализация ruleset и `flush ruleset`. Ограничение `u32` для счётчиков/handles нужно обойти raw-адаптером с `u64` либо оставлять соответствующие объекты read-only. См. `NFTABLES_LOSSLESS_MODEL.md`.
+
+## ADR-004 · Не переносить PF в Netfilter синтаксически
+
+**Статус:** архитектурное предложение; для каждой функции нужен Linux oracle.
+
+Модель намерения компилируется в Linux-модель и операции nftables, rtnetlink, `tc`, XFRM или необязательного системного API. Совпадение названий не доказывает эквивалентность PF state, NAT reflection, ALTQ/Dummynet или CARP. Для каждой функции фиксируются пропуски, порядок, поведение IPv4/IPv6 и ownership. UI не показывает работающую функцию при отсутствии backend.
+
+## ADR-005 · Документальный baseline pfSense CE
+
+**Статус:** альтернативный baseline принят владельцем 2026-12-19; source identity CE 2.9.2 остаётся неподтверждённой.
+
+Использовать официальную документацию/release notes, доступный публичный source baseline `9363ac5b8651a1c7a333180425ce7719070f95f9` (2.9.0-DEVELOPMENT), функциональный реестр и UI Page Matrix. Не называть этот commit исходниками CE 2.9.2. Функции, чья редакция или происхождение не подтверждены, сохраняют unresolved статус. Решение меняет reference acceptance, но не подтверждает source/binary identity.
+
+## ADR-006 · Повторное использование UI-материалов pfSense
+
+**Статус:** условно; перед копированием нужна проверка лицензии и товарных знаков для каждого файла.
+
+Корневой source tree указывает Apache-2.0; `head.inc` и `pfSense.css` также содержат Apache-2.0 file headers. Отдельные файлы разметки, кода и CSS можно рассматривать для повторного использования после проверки их лицензии, сохранения notices и исключения Netgate/pfSense trademarks и сторонних материалов. Vendor-файлы, логотипы, иллюстрации и интерфейсы пакетов проверяются отдельно. По умолчанию Leptos UI реализует поведение и структуру независимо; визуальная близость не даёт права копировать все assets.
+
+## ADR-007 · Для транзакций требуется независимый rollback watchdog
+
+**Статус:** архитектурное предложение; контракт watchdog с systemd не решён.
+
+Apply разрешён только после `Validate`, durable `Snapshot`, проверки актуальности/ownership и подтверждения, что watchdog вооружён. Он работает вне Web API и Apply worker, использует ограниченный inverse plan и подтверждает восстановление через readback и старый management path. Предпочтительный deployment contract — третий unit `lsg-watchdog.service`, запущенный отдельно от `lsg-agent.service` и `lsg-server.service`, с независимым restart/kill domain и собственным доступом только к журналу transaction/inverse plan. Владелец подтвердил имена двух исходных units, но не принимал watchdog unit; до реализации нужно отдельное решение по unit, hardening, directory ownership и startup/reboot recovery.
+
+## ADR-008 · Чужая или конфликтующая конфигурация остаётся read-only
+
+**Статус:** принято владельцем в ADDENDUM-001.
+
+Установка, запуск и Discovery не меняют nftables, iptables, маршруты, адреса, forwarding, конфиги служб, порты 80/443, SSH и сетевые службы. Обнаруживать NetworkManager, systemd-networkd, Netplan, firewalld, UFW, container engines и других writers. Принятие и отказ от владения — отдельные явные операции с ограниченной областью. Если ownership или безопасный rollback не доказаны, запись запрещается.
+
+## Решения, ожидающие владельца
+
+1. До любой транзакционной сетевой операции утвердить systemd/process contract независимого watchdog в ADR-007.
+2. Позже выбрать поддерживаемые Debian/Ubuntu/kernel/nftables pairs и пройти runtime matrix; это отдельный продуктовый gate.
+
+## ADR-010 · Native Netlink first, offline-only в TASK-001
+
+**Статус:** принято для архитектуры TASK-001; применение к ядру не разрешено этим этапом. Полное описание — [NATIVE_NETLINK_ADR.md](NATIVE_NETLINK_ADR.md).
+
+Основной будущий backend — прямой Netlink через привилегированный агент. CLI wrappers не являются fallback. В TASK-001 `netlink-packet-netfilter 0.4.0` и `netlink-packet-core 0.9.0` задействованы только для offline decoding синтетических байтов в изолированном `lsg-netfilter`; пакеты MIT. Raw datagram и message frames хранятся независимо от typed projection. Неизвестные сообщения/атрибуты/выражения остаются opaque и read-only; ошибочный dump не считается пустой конфигурацией. Никакой typed re-serialization, socket, capability, live discovery, Apply, flush или rollback через raw dump в этой реализации нет.
+
+`lsg-api`, `lsg-web` и `lsg-agent` не зависят от Netlink crate и не могут передать сырые сообщения в ядро. Переход к реальному native adapter, generation-safe batch, ACK/DONE/multicast, watchdog и отдельным network-namespace испытаниям требует отдельного TASK/разрешения владельца.
+
+## ADR-009 · Статус TASK-000 по утверждённому evidence baseline
+
+**Статус:** принят владельцем 2026-12-19. TASK-000 gate закрыт как **PASS по изменённому критерию**. Документы подтверждают прослеживаемость 76 групп, 85 пунктов меню и 215 source routes. Из 76 групп 72 помечены CE Core candidates, две — package candidates, две — unresolved; ни одна не заявляется как доказанная точная копия CE 2.9.2. `nftables-rs 0.6.3` остаётся CONDITIONAL, а runtime tests — NOT TESTED. Такое ограничение является частью принятого scope, а не результатом успешного runtime испытания.

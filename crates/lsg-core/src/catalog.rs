@@ -1,0 +1,280 @@
+use serde::{Deserialize, Serialize};
+
+use crate::RunMode;
+
+type MenuPageDefinition = (&'static str, &'static str, &'static str, &'static str);
+type MenuSectionDefinition = (&'static str, &'static str, &'static [MenuPageDefinition]);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CapabilityState {
+    Implemented,
+    NotImplemented,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Capability {
+    pub id: String,
+    pub label: String,
+    pub state: CapabilityState,
+    pub module: Option<String>,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Page {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    pub capability_id: String,
+    pub menu_reference: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NavigationSection {
+    pub id: String,
+    pub label: String,
+    pub pages: Vec<Page>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NavigationCatalog {
+    pub mode: RunMode,
+    pub data_source: String,
+    pub sections: Vec<NavigationSection>,
+    pub capabilities: Vec<Capability>,
+}
+
+impl NavigationCatalog {
+    pub fn current(mode: RunMode) -> Self {
+        let section_data: [MenuSectionDefinition; 8] = [
+            (
+                "system",
+                "System",
+                &[
+                    ("general", "General Setup", "/system/general", "MENU-003"),
+                    ("advanced", "Advanced", "/system/advanced", "MENU-001"),
+                    (
+                        "certificates",
+                        "Certificates",
+                        "/system/certificates",
+                        "MENU-002",
+                    ),
+                ],
+            ),
+            (
+                "interfaces",
+                "Interfaces",
+                &[
+                    (
+                        "assignments",
+                        "Assignments",
+                        "/interfaces/assignments",
+                        "MENU-014",
+                    ),
+                    ("wan", "WAN", "/interfaces/wan", "MENU-015"),
+                    ("lan", "LAN", "/interfaces/lan", "MENU-016"),
+                ],
+            ),
+            (
+                "firewall",
+                "Firewall",
+                &[
+                    ("rules", "Rules", "/firewall/rules", "MENU-020"),
+                    ("nat", "NAT", "/firewall/nat", "MENU-021"),
+                    ("aliases", "Aliases", "/firewall/aliases", "MENU-022"),
+                ],
+            ),
+            (
+                "services",
+                "Services",
+                &[
+                    ("dhcp", "DHCP Server", "/services/dhcp", "MENU-026"),
+                    ("dns", "DNS Resolver", "/services/dns", "MENU-027"),
+                    ("ntp", "NTP", "/services/ntp", "MENU-028"),
+                ],
+            ),
+            (
+                "vpn",
+                "VPN",
+                &[
+                    ("ipsec", "IPsec", "/vpn/ipsec", "MENU-042"),
+                    ("openvpn", "OpenVPN", "/vpn/openvpn", "MENU-043"),
+                    ("wireguard", "WireGuard", "/vpn/wireguard", "MENU-044"),
+                ],
+            ),
+            (
+                "status",
+                "Status",
+                &[
+                    ("system", "System", "/status/system", "MENU-048"),
+                    ("interfaces", "Interfaces", "/status/interfaces", "MENU-049"),
+                    ("services", "Services", "/status/services", "MENU-050"),
+                ],
+            ),
+            (
+                "diagnostics",
+                "Diagnostics",
+                &[
+                    (
+                        "backup",
+                        "Backup / Restore",
+                        "/diagnostics/backup",
+                        "MENU-061",
+                    ),
+                    ("logs", "System Logs", "/diagnostics/logs", "MENU-062"),
+                    ("routes", "Routes", "/diagnostics/routes", "MENU-063"),
+                ],
+            ),
+            (
+                "help",
+                "Help",
+                &[("about", "About LSG", "/help/about", "DOCUMENTED-ABOUT")],
+            ),
+        ];
+
+        let sections = section_data
+            .into_iter()
+            .map(|(id, label, pages)| NavigationSection {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                pages: pages
+                    .iter()
+                    .map(|(page_id, page_label, path, menu_reference)| Page {
+                        id: format!("{id}.{page_id}"),
+                        label: (*page_label).to_owned(),
+                        path: (*path).to_owned(),
+                        capability_id: match *path {
+                            "/status/system" => "status.system",
+                            "/help/about" => "help.about",
+                            "/firewall/rules" => "firewall.rules.viewer",
+                            _ => "page.not_implemented",
+                        }
+                        .to_owned(),
+                        menu_reference: (*menu_reference).to_owned(),
+                    })
+                    .collect(),
+            })
+            .collect();
+
+        let capabilities = vec![
+            Capability {
+                id: "dashboard.overview".to_owned(),
+                label: "Dashboard shell and API overview".to_owned(),
+                state: CapabilityState::Implemented,
+                module: None,
+                note: "Reports the live LSG API health and build version only.".to_owned(),
+            },
+            Capability {
+                id: "status.system".to_owned(),
+                label: "LSG process status".to_owned(),
+                state: CapabilityState::Implemented,
+                module: None,
+                note: "Shows API health, readiness, and version endpoints.".to_owned(),
+            },
+            Capability {
+                id: "help.about".to_owned(),
+                label: "About LSG".to_owned(),
+                state: CapabilityState::Implemented,
+                module: None,
+                note: "Displays build metadata supplied by the running server.".to_owned(),
+            },
+            Capability {
+                id: "page.not_implemented".to_owned(),
+                label: "pfSense reference page".to_owned(),
+                state: CapabilityState::NotImplemented,
+                module: None,
+                note: "UI route placeholder only. No system operation or service is connected.".to_owned(),
+            },
+            Capability {
+                id: "firewall.rules.viewer".to_owned(),
+                label: "Просмотр правил в демонстрационном режиме".to_owned(),
+                state: CapabilityState::Implemented,
+                module: Some("firewall".to_owned()),
+                note: "Экран умеет показывать только явно помеченные синтетические примеры. Чтение ядра и применение изменений отключены.".to_owned(),
+            },
+            Capability {
+                id: "firewall.management".to_owned(),
+                label: "Управление firewall".to_owned(),
+                state: CapabilityState::NotImplemented,
+                module: Some("firewall".to_owned()),
+                note: "Управление firewall не реализовано и не включено.".to_owned(),
+            },
+            Capability {
+                id: "network.discovery".to_owned(),
+                label: "Обнаружение сети".to_owned(),
+                state: CapabilityState::NotImplemented,
+                module: Some("discovery".to_owned()),
+                note: "Обнаружение компонентов хоста в этом каркасе не реализовано.".to_owned(),
+            },
+        ];
+
+        Self {
+            mode,
+            data_source: match mode {
+                RunMode::Normal => "disabled".to_owned(),
+                RunMode::Demo => "synthetic_demo".to_owned(),
+            },
+            sections,
+            capabilities,
+        }
+    }
+
+    pub fn capability(&self, id: &str) -> Option<&Capability> {
+        self.capabilities
+            .iter()
+            .find(|capability| capability.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_has_all_eight_required_sections() {
+        let labels = NavigationCatalog::current(RunMode::Normal)
+            .sections
+            .into_iter()
+            .map(|s| s.label)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                "System",
+                "Interfaces",
+                "Firewall",
+                "Services",
+                "VPN",
+                "Status",
+                "Diagnostics",
+                "Help"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_menu_page_has_a_registered_capability() {
+        let catalog = NavigationCatalog::current(RunMode::Normal);
+        for page in catalog.sections.iter().flat_map(|section| &section.pages) {
+            assert!(
+                catalog.capability(&page.capability_id).is_some(),
+                "{}",
+                page.path
+            );
+        }
+    }
+
+    #[test]
+    fn firewall_management_is_not_claimed_available() {
+        let catalog = NavigationCatalog::current(RunMode::Normal);
+        assert_eq!(
+            catalog.capability("firewall.management").unwrap().state,
+            CapabilityState::NotImplemented
+        );
+        assert_eq!(
+            catalog.capability("network.discovery").unwrap().state,
+            CapabilityState::NotImplemented
+        );
+    }
+}

@@ -1,0 +1,33 @@
+name: local-validation
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+      - name: Install pinned Trunk
+        run: cargo install trunk --version 0.21.14 --locked
+      - name: Install browser test runtime
+        run: |
+          npm ci --prefix browser-tests --ignore-scripts --no-audit --no-fund
+          npx --prefix browser-tests playwright install chromium
+      - name: Run workspace validation
+        run: scripts/ci.sh
+      - name: Save WebConfigurator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lsg-webconfigurator-screenshots
+          path: docs/evidence/task001-*.png
+          if-no-files-found: warn
