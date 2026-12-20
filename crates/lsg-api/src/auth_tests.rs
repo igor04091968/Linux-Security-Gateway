@@ -167,6 +167,21 @@ async fn configuration_candidate_api_validates_and_never_offers_apply() {
     .await;
     assert_eq!(running["state"], "not_adopted");
     assert!(running["revision"].is_null());
+    let desired = json(
+        send(
+            &router,
+            Method::GET,
+            "/api/v1/configuration/desired",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(desired["status"], "empty");
+    assert!(desired["revision"].is_null());
 
     let create = send(
         &router,
@@ -255,6 +270,52 @@ async fn configuration_candidate_api_validates_and_never_offers_apply() {
         .unwrap()
         .unwrap();
     assert_eq!(loaded.state, "schema_validated");
+
+    let commit = send(
+        &router,
+        Method::POST,
+        &format!("/api/v1/configuration/candidates/{candidate_id}/commit"),
+        Some(&grant.token),
+        Some(&grant.csrf_token),
+        Some(serde_json::json!({})),
+        Some(&local_origin()),
+    )
+    .await;
+    assert_eq!(commit.status(), StatusCode::OK);
+    let committed = json(commit).await;
+    assert_eq!(committed["state"], "stored_desired_not_applied");
+    assert_eq!(committed["apply_available"], false);
+    assert_eq!(committed["revision"]["revision"], 1);
+    let running_after_commit = json(
+        send(
+            &router,
+            Method::GET,
+            "/api/v1/configuration/running",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(running_after_commit["state"], "not_adopted");
+    assert!(running_after_commit["revision"].is_null());
+    let desired_after_commit = json(
+        send(
+            &router,
+            Method::GET,
+            "/api/v1/configuration/desired",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(desired_after_commit["revision"], 1);
+    assert_eq!(desired_after_commit["status"], "stored_desired_not_applied");
 }
 
 #[tokio::test]
@@ -302,6 +363,57 @@ async fn configuration_candidate_api_enforces_role_scope_and_revision() {
     )
     .await;
     assert_eq!(stale_base.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn read_only_role_cannot_commit_a_validated_desired_revision() {
+    let (router, security, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
+    let owner_id: String = sqlx::query_scalar("SELECT user_id FROM users WHERE username='owner'")
+        .fetch_one(security.pool())
+        .await
+        .unwrap();
+    let owner = lsg_security::Principal {
+        user_id: owner_id,
+        username: "owner".into(),
+        role: Role::SuperAdmin,
+    };
+    let model = lsg_core::ConfigDocument::default();
+    let candidate = security
+        .create_configuration_candidate(&model, None, &owner, "seed-candidate", "test")
+        .await
+        .unwrap();
+    security
+        .save_configuration_validation(
+            &candidate.candidate_id,
+            &model.validate(),
+            &owner,
+            "seed-validation",
+            "test",
+        )
+        .await
+        .unwrap();
+    let response = send(
+        &router,
+        Method::POST,
+        &format!(
+            "/api/v1/configuration/candidates/{}/commit",
+            candidate.candidate_id
+        ),
+        Some(&grant.token),
+        Some(&grant.csrf_token),
+        Some(serde_json::json!({})),
+        Some(&local_origin()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        security
+            .configuration_desired_state()
+            .await
+            .unwrap()
+            .revision,
+        None
+    );
 }
 
 #[tokio::test]

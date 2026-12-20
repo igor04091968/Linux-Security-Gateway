@@ -1,17 +1,21 @@
 # LSG Release Program 1.0 — implementation report
 
 **Status: PARTIAL — not a Release Candidate.**  
-**Report date:** 2026-12-20  
-**Implemented version:** 0.3.7
+**Report date:** 2026-12-21
+**Implemented version:** 0.3.8
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
 ## Baseline and drift
 
-The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD at continuation was `37201a7f04a454c96a3fec35b7e50744ce741c59`, after the already committed read-only nftables/conntrack, partial monitoring, and local package increments. The working tree also contained the in-progress 0.3.5 candidate-engine increment. It was committed as `ea9ef89ad15384e2bddf2c07e2a6d1ac1d3749e2`; the 0.3.6 sampler and storage-bound increment passed the full CI before its separate commit. No baseline reset was performed.
+The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD when this continuation resumed was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. No baseline reset was performed. Version 0.3.8 local desired-revision work was uncommitted at continuation and remains a separate increment in this working tree pending commit.
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
 ## Implemented in this increment
+
+- Version 0.3.8 (current implementation increment): immutable local desired-revision chain with parent links, optimistic base CAS, atomic candidate/revision/audit commit, retry idempotency, candidate/revision immutability triggers and a 1,000-revision / 256 MiB storage cap. The observed host state remains independently `not_adopted`.
+- Added authenticated `GET /api/v1/configuration/desired` and `POST /api/v1/configuration/candidates/{id}/commit` requiring both edit and confirm permissions. Leptos distinguishes observed and desired state. Browser regression verifies a committed local desired model does not mark the host managed or apply it.
+- Additional offline tests cover pre-validation rejection, immutable/idempotent commit, audit rollback, desired revision chaining, stale base, and history bounds.
 
 - Versioned closed configuration schema for interface, address-group, route, and stateless firewall-rule intents.
 - Bounded candidate persistence in SQLite, SHA-256 canonical digest, expected-base check, validation, object diff, and dependency ordering.
@@ -29,19 +33,19 @@ Version 0.3.7 adds bounded typed projections for the decoder-supported nftables 
 
 ## Verification
 
-The current `scripts/ci.sh` run completed through its final browser and HTTPS checks:
+Current 0.3.8 component verification is recorded in [the revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md). The final aggregate `scripts/ci.sh` rerun was terminated with SIGTERM during the slow API test stage; therefore no aggregate CI PASS is claimed, even though component gates passed independently:
 
 - Formatting and strict Clippy: PASS.
-- Workspace tests: PASS, 126 Rust tests.
+- Workspace tests: 0.3.8 PASS, 130 Rust tests.
 - Release binaries and WASM build: PASS.
 - Agent self-test: PASS; it reported `netlink_socket_opened=false` and `privileged_operations=false`.
 - Dependency boundary checks: PASS; API/WASM have no Netlink dependency and collectors use fixed read-only requests.
-- Playwright browser checks and HTTPS regression: PASS; added a synthetic nftables-expression fixture and 1440×900 / 390×844 evidence screenshots.
+- Playwright browser checks and HTTPS regression: PASS in the final browser-only run; desktop/mobile configuration revision evidence is in `docs/evidence/`.
 - Browser CI exercised the accepted route/conntrack paths and 10 sequential local nftables reads. All 10 nftables attempts returned structured `PermissionDenied` (zero readable rules; 28–40 ms); direct unprivileged `nft -j list ruleset` also returned `PermissionDenied`. The cycle counts were stable, but this does not validate data completeness; FR-02 runtime acceptance remains PARTIAL. No rule body or live network identity was persisted or logged.
 - Ubuntu 24.04 amd64 package assembly and service-file verification: PASS, without installation.
 - `cargo audit`: one allowed unmaintained-crate warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`); no vulnerability finding was reported.
 
-The local DEB and release metadata are produced under `target/release-artifacts/0.3.7/`. The package is unsigned. Browser evidence uses synthetic/demo data and is stored under `docs/evidence/`.
+The prior 0.3.7 DEB, manifest, SBOM and checksums remain under `target/release-artifacts/0.3.7/`. A 0.3.8 package must be rebuilt from the committed source increment before its manifest can be treated as final. The package remains unsigned. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
 ## Release gate
 
@@ -59,4 +63,5 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [Release notes](RELEASE_NOTES.md)
 - [FR-02 typed expression projection report](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
-- SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.7/`
+- [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
+- Prior-version SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.7/`

@@ -12,3 +12,4 @@
 .discovery-statuses .capability-state{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:7px 9px;border:1px solid #d8c3c0;background:#fff8f7;border-radius:2px}
 .table-wrap{max-width:100%;min-width:0;overflow:auto;overscroll-behavior:contain;border:1px solid #c4ced6}
 @media(max-width:760px){.capability-row{flex-wrap:wrap}.capability-row .capability-state{white-space:normal}}
+:where(.configuration-draft-form){display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.configuration-draft-form label{font-weight:650;margin-top:7px}.configuration-editor{width:100%;max-width:100%;min-height:12rem;resize:vertical;border:1px solid #81929d;border-radius:3px;background:#fff;color:#1d3342;padding:9px;font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}.configuration-draft-form .button{justify-self:start}

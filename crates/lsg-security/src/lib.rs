@@ -25,6 +25,8 @@ pub const LOGIN_ATTEMPT_LIMIT: i64 = 5;
 pub const LOGIN_SOURCE_ATTEMPT_LIMIT: i64 = 60;
 const CONFIG_MAX_CANDIDATES: i64 = 100;
 const CONFIG_MAX_CANDIDATE_STORAGE_BYTES: i64 = 64 * 1024 * 1024;
+const CONFIG_MAX_REVISIONS: i64 = 1_000;
+const CONFIG_MAX_REVISION_STORAGE_BYTES: i64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -288,12 +290,18 @@ pub enum SecurityError {
     LastSuperAdmin,
     #[error("invalid current password")]
     InvalidCurrentPassword,
-    #[error("candidate is based on a stale running revision")]
+    #[error("candidate is based on a stale desired revision")]
     StaleConfigurationRevision,
+    #[error("configuration candidate must pass validation before revision commit")]
+    ConfigurationNotValidated,
+    #[error("a committed configuration candidate is immutable")]
+    ConfigurationCandidateImmutable,
     #[error("configuration candidate exceeds the storage limit")]
     ConfigurationTooLarge,
     #[error("configuration candidate store is full")]
     ConfigurationStoreFull,
+    #[error("configuration revision history reached its storage limit")]
+    ConfigurationRevisionStoreFull,
     #[error("stored configuration candidate is corrupt")]
     CorruptConfiguration,
 }
@@ -309,6 +317,7 @@ pub struct ConfigurationCandidate {
     pub validation: Option<ConfigValidation>,
     pub created_at: String,
     pub updated_at: String,
+    pub committed_revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -322,12 +331,33 @@ pub struct ConfigurationCandidateSummary {
     pub validation_valid: Option<bool>,
     pub created_at: String,
     pub updated_at: String,
+    pub committed_revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ConfigurationRunningState {
     pub state: String,
     pub revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ConfigurationDesiredState {
+    pub revision: Option<i64>,
+    pub parent_revision: Option<i64>,
+    pub model_digest: Option<String>,
+    pub object_count: Option<usize>,
+    pub created_at: Option<String>,
+    pub status: &'static str,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigurationRevision {
+    pub revision: i64,
+    pub parent_revision: Option<i64>,
+    pub model_digest: String,
+    pub object_count: usize,
+    pub created_at: String,
 }
 
 #[derive(Clone)]
@@ -405,6 +435,194 @@ impl SecurityStore {
         })
     }
 
+    pub async fn configuration_desired_state(
+        &self,
+    ) -> Result<ConfigurationDesiredState, SecurityError> {
+        let row = sqlx::query_as::<_, (Option<i64>, Option<i64>, Option<String>, Option<i64>, Option<String>)>(
+            "SELECT r.revision_id,r.parent_revision,r.model_digest,r.object_count,r.created_at FROM configuration_state s LEFT JOIN configuration_revisions r ON r.revision_id=s.desired_revision WHERE s.singleton=1",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(ConfigurationDesiredState {
+            revision: row.0,
+            parent_revision: row.1,
+            model_digest: row.2,
+            object_count: row.3.map(|count| count as usize),
+            created_at: row.4,
+            status: if row.0.is_some() {
+                "stored_desired_not_applied"
+            } else {
+                "empty"
+            },
+        })
+    }
+
+    pub async fn configuration_revision_document(
+        &self,
+        revision: i64,
+    ) -> Result<Option<ConfigDocument>, SecurityError> {
+        let row = sqlx::query_as::<_, (String, String, i64)>(
+            "SELECT model_json,model_digest,object_count FROM configuration_revisions WHERE revision_id=?",
+        )
+        .bind(revision)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(|(json, digest, object_count)| {
+            if json.len() > CONFIG_MAX_ENCODED_BYTES {
+                return Err(SecurityError::CorruptConfiguration);
+            }
+            let model: ConfigDocument =
+                serde_json::from_str(&json).map_err(|_| SecurityError::CorruptConfiguration)?;
+            if model.objects.len() as i64 != object_count
+                || model
+                    .digest()
+                    .map_err(|_| SecurityError::CorruptConfiguration)?
+                    != digest
+            {
+                return Err(SecurityError::CorruptConfiguration);
+            }
+            Ok(model)
+        })
+        .transpose()
+    }
+
+    pub async fn commit_configuration_candidate_revision(
+        &self,
+        candidate_id: &str,
+        principal: &Principal,
+        request_id: &str,
+        source: &str,
+    ) -> Result<ConfigurationRevision, SecurityError> {
+        let mut tx = self.pool.begin().await?;
+        // SQLite transactions start deferred; take the single-writer reservation
+        // before reading the pointer so concurrent CAS callers serialize cleanly.
+        sqlx::query(
+            "UPDATE configuration_state SET desired_revision=desired_revision WHERE singleton=1",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let current_revision: Option<i64> = sqlx::query_scalar(
+            "SELECT desired_revision FROM configuration_state WHERE singleton=1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let candidate = sqlx::query_as::<_, (Option<i64>, String, String, i64, String, Option<i64>)>(
+            "SELECT base_revision,model_json,model_digest,object_count,state,committed_revision FROM configuration_candidates WHERE candidate_id=?",
+        )
+        .bind(candidate_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(SecurityError::NotFound)?;
+        let (base_revision, model_json, model_digest, object_count, state, committed_revision) =
+            candidate;
+        if let Some(revision) = committed_revision {
+            let stored = sqlx::query_as::<_, (Option<i64>, String, i64, String)>(
+                "SELECT parent_revision,model_digest,object_count,created_at FROM configuration_revisions WHERE revision_id=?",
+            )
+            .bind(revision)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(SecurityError::CorruptConfiguration)?;
+            tx.commit().await?;
+            return Ok(ConfigurationRevision {
+                revision,
+                parent_revision: stored.0,
+                model_digest: stored.1,
+                object_count: stored.2 as usize,
+                created_at: stored.3,
+            });
+        }
+        if current_revision != base_revision {
+            return Err(SecurityError::StaleConfigurationRevision);
+        }
+        if state != "schema_validated" {
+            return Err(SecurityError::ConfigurationNotValidated);
+        }
+        let model: ConfigDocument =
+            serde_json::from_str(&model_json).map_err(|_| SecurityError::CorruptConfiguration)?;
+        if model_json.len() > CONFIG_MAX_ENCODED_BYTES
+            || model.objects.len() as i64 != object_count
+            || model
+                .digest()
+                .map_err(|_| SecurityError::CorruptConfiguration)?
+                != model_digest
+        {
+            return Err(SecurityError::CorruptConfiguration);
+        }
+        let validation = model.validate();
+        if !validation.valid {
+            return Err(SecurityError::ConfigurationNotValidated);
+        }
+        let (revision_count, revision_bytes): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*),COALESCE(SUM(length(CAST(model_json AS BLOB))),0) FROM configuration_revisions",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !configuration_revision_store_has_capacity_with_incoming(
+            revision_count,
+            revision_bytes,
+            model_json.len(),
+        ) {
+            return Err(SecurityError::ConfigurationRevisionStoreFull);
+        }
+        let inserted = sqlx::query(
+            "INSERT INTO configuration_revisions(parent_revision,model_json,model_digest,object_count,actor_user_id) VALUES(?,?,?,?,?)",
+        )
+        .bind(base_revision)
+        .bind(&model_json)
+        .bind(&model_digest)
+        .bind(object_count)
+        .bind(&principal.user_id)
+        .execute(&mut *tx)
+        .await?;
+        let revision = inserted.last_insert_rowid();
+        let updated = sqlx::query(
+            "UPDATE configuration_state SET desired_revision=? WHERE singleton=1 AND desired_revision IS ?",
+        )
+        .bind(revision)
+        .bind(base_revision)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(SecurityError::StaleConfigurationRevision);
+        }
+        let sealed = sqlx::query("UPDATE configuration_candidates SET committed_revision=? WHERE candidate_id=? AND committed_revision IS NULL")
+            .bind(revision)
+            .bind(candidate_id)
+            .execute(&mut *tx)
+            .await?;
+        if sealed.rows_affected() != 1 {
+            return Err(SecurityError::CorruptConfiguration);
+        }
+        sqlx::query("INSERT INTO audit_events(event_id,request_id,user_id,username,role,source,operation,object,result,reason) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .bind(random_id())
+            .bind(request_id)
+            .bind(&principal.user_id)
+            .bind(&principal.username)
+            .bind(principal.role.as_str())
+            .bind(source)
+            .bind("configuration.revision.commit")
+            .bind(revision.to_string())
+            .bind("success")
+            .bind(Option::<String>::None)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let created_at: String = sqlx::query_scalar(
+            "SELECT created_at FROM configuration_revisions WHERE revision_id=?",
+        )
+        .bind(revision)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(ConfigurationRevision {
+            revision,
+            parent_revision: base_revision,
+            model_digest,
+            object_count: object_count as usize,
+            created_at,
+        })
+    }
+
     pub async fn create_configuration_candidate(
         &self,
         model: &ConfigDocument,
@@ -422,8 +640,13 @@ impl SecurityStore {
             .map_err(|_| SecurityError::CorruptConfiguration)?;
         let candidate_id = random_id();
         let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE configuration_state SET desired_revision=desired_revision WHERE singleton=1",
+        )
+        .execute(&mut *tx)
+        .await?;
         let actual_base: Option<i64> = sqlx::query_scalar(
-            "SELECT running_revision FROM configuration_state WHERE singleton=1",
+            "SELECT desired_revision FROM configuration_state WHERE singleton=1",
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -431,7 +654,7 @@ impl SecurityStore {
             return Err(SecurityError::StaleConfigurationRevision);
         }
         let (candidate_count, stored_bytes): (i64, i64) = sqlx::query_as(
-            "SELECT COUNT(*), COALESCE(SUM(length(model_json)), 0) FROM configuration_candidates",
+            "SELECT COUNT(*), COALESCE(SUM(length(CAST(model_json AS BLOB))), 0) FROM configuration_candidates",
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -470,8 +693,8 @@ impl SecurityStore {
         &self,
         candidate_id: &str,
     ) -> Result<Option<ConfigurationCandidate>, SecurityError> {
-        let row = sqlx::query_as::<_, (String, Option<i64>, String, String, i64, String, Option<String>, String, String)>(
-            "SELECT candidate_id,base_revision,model_json,model_digest,object_count,state,validation_json,created_at,updated_at FROM configuration_candidates WHERE candidate_id=?",
+        let row = sqlx::query_as::<_, (String, Option<i64>, String, String, i64, String, Option<String>, String, String, Option<i64>)>(
+            "SELECT candidate_id,base_revision,model_json,model_digest,object_count,state,validation_json,created_at,updated_at,committed_revision FROM configuration_candidates WHERE candidate_id=?",
         )
         .bind(candidate_id)
         .fetch_optional(&self.pool)
@@ -487,6 +710,7 @@ impl SecurityStore {
                 validation_json,
                 created_at,
                 updated_at,
+                committed_revision,
             )| {
                 let model: ConfigDocument = serde_json::from_str(&model_json)
                     .map_err(|_| SecurityError::CorruptConfiguration)?;
@@ -518,6 +742,7 @@ impl SecurityStore {
                     validation,
                     created_at,
                     updated_at,
+                    committed_revision,
                 })
             },
         )
@@ -540,7 +765,7 @@ impl SecurityStore {
             "draft"
         };
         let mut tx = self.pool.begin().await?;
-        let result = sqlx::query("UPDATE configuration_candidates SET state=?,validation_json=?,validation_valid=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE candidate_id=?")
+        let result = sqlx::query("UPDATE configuration_candidates SET state=?,validation_json=?,validation_valid=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE candidate_id=? AND committed_revision IS NULL")
             .bind(state)
             .bind(report)
             .bind(validation.valid)
@@ -548,7 +773,17 @@ impl SecurityStore {
             .execute(&mut *tx)
             .await?;
         if result.rows_affected() == 0 {
-            return Err(SecurityError::NotFound);
+            let exists: Option<i64> = sqlx::query_scalar(
+                "SELECT committed_revision FROM configuration_candidates WHERE candidate_id=?",
+            )
+            .bind(candidate_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            return if exists.is_some() {
+                Err(SecurityError::ConfigurationCandidateImmutable)
+            } else {
+                Err(SecurityError::NotFound)
+            };
         }
         sqlx::query("INSERT INTO audit_events(event_id,request_id,user_id,username,role,source,operation,object,result,reason) VALUES(?,?,?,?,?,?,?,?,?,?)")
             .bind(random_id())
@@ -572,8 +807,8 @@ impl SecurityStore {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<ConfigurationCandidateSummary>, SecurityError> {
-        let rows = sqlx::query_as::<_, (String, Option<i64>, String, i64, String, Option<i64>, String, String)>(
-            "SELECT candidate_id,base_revision,model_digest,object_count,state,validation_valid,created_at,updated_at FROM configuration_candidates ORDER BY created_at DESC,candidate_id LIMIT ? OFFSET ?",
+        let rows = sqlx::query_as::<_, (String, Option<i64>, String, i64, String, Option<i64>, String, String, Option<i64>)>(
+            "SELECT candidate_id,base_revision,model_digest,object_count,state,validation_valid,created_at,updated_at,committed_revision FROM configuration_candidates ORDER BY created_at DESC,candidate_id LIMIT ? OFFSET ?",
         )
         .bind(limit.clamp(1, 100))
         .bind(offset.clamp(0, 1_000_000))
@@ -591,6 +826,7 @@ impl SecurityStore {
                     validation_valid,
                     created_at,
                     updated_at,
+                    committed_revision,
                 )| ConfigurationCandidateSummary {
                     candidate_id,
                     base_revision,
@@ -600,6 +836,7 @@ impl SecurityStore {
                     validation_valid: validation_valid.map(|value| value != 0),
                     created_at,
                     updated_at,
+                    committed_revision,
                 },
             )
             .collect())
@@ -1063,6 +1300,21 @@ fn candidate_store_has_capacity(
             .is_some_and(|total| total <= CONFIG_MAX_CANDIDATE_STORAGE_BYTES)
 }
 
+fn configuration_revision_store_has_capacity_with_incoming(
+    revision_count: i64,
+    stored_bytes: i64,
+    incoming_bytes: usize,
+) -> bool {
+    let Ok(incoming_bytes) = i64::try_from(incoming_bytes) else {
+        return false;
+    };
+    (0..CONFIG_MAX_REVISIONS).contains(&revision_count)
+        && (0..=CONFIG_MAX_REVISION_STORAGE_BYTES).contains(&stored_bytes)
+        && stored_bytes
+            .checked_add(incoming_bytes)
+            .is_some_and(|total| total <= CONFIG_MAX_REVISION_STORAGE_BYTES)
+}
+
 #[derive(Debug)]
 pub enum LoginError {
     RateLimited,
@@ -1268,6 +1520,293 @@ mod tests {
         assert!(matches!(
             loaded.state.as_str(),
             "draft" | "schema_validated"
+        ));
+    }
+
+    #[tokio::test]
+    async fn desired_revision_commit_is_immutable_audited_and_never_marks_host_managed() {
+        let store = store().await;
+        let principal = Principal {
+            user_id: "test-user".into(),
+            username: "operator".into(),
+            role: Role::SuperAdmin,
+        };
+        let first_model = ConfigDocument::default();
+        let first = store
+            .create_configuration_candidate(&first_model, None, &principal, "request-1", "test")
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .commit_configuration_candidate_revision(
+                    &first.candidate_id,
+                    &principal,
+                    "request-2",
+                    "test",
+                )
+                .await,
+            Err(SecurityError::ConfigurationNotValidated)
+        ));
+        store
+            .save_configuration_validation(
+                &first.candidate_id,
+                &first_model.validate(),
+                &principal,
+                "request-3",
+                "test",
+            )
+            .await
+            .unwrap();
+        let revision_one = store
+            .commit_configuration_candidate_revision(
+                &first.candidate_id,
+                &principal,
+                "request-4",
+                "test",
+            )
+            .await
+            .unwrap();
+        assert_eq!(revision_one.revision, 1);
+        assert_eq!(revision_one.parent_revision, None);
+        assert_eq!(revision_one.model_digest, first_model.digest().unwrap());
+        assert_eq!(
+            store.configuration_running_state().await.unwrap(),
+            ConfigurationRunningState {
+                state: "not_adopted".into(),
+                revision: None,
+            }
+        );
+        let desired = store.configuration_desired_state().await.unwrap();
+        assert_eq!(desired.revision, Some(1));
+        assert_eq!(desired.status, "stored_desired_not_applied");
+        assert_eq!(
+            store.configuration_revision_document(1).await.unwrap(),
+            Some(first_model.clone())
+        );
+        assert_eq!(
+            store
+                .commit_configuration_candidate_revision(
+                    &first.candidate_id,
+                    &principal,
+                    "request-5",
+                    "test",
+                )
+                .await
+                .unwrap(),
+            revision_one
+        );
+        assert!(
+            sqlx::query("UPDATE configuration_revisions SET model_digest=? WHERE revision_id=1")
+                .bind("0".repeat(64))
+                .execute(store.pool())
+                .await
+                .is_err()
+        );
+        assert!(
+            sqlx::query("DELETE FROM configuration_revisions WHERE revision_id=1")
+                .execute(store.pool())
+                .await
+                .is_err()
+        );
+        assert!(
+            sqlx::query("DELETE FROM configuration_candidates WHERE candidate_id=?")
+                .bind(&first.candidate_id)
+                .execute(store.pool())
+                .await
+                .is_err()
+        );
+        assert!(
+            sqlx::query("UPDATE configuration_candidates SET model_digest=? WHERE candidate_id=?")
+                .bind("0".repeat(64))
+                .bind(&first.candidate_id)
+                .execute(store.pool())
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            store
+                .save_configuration_validation(
+                    &first.candidate_id,
+                    &first_model.validate(),
+                    &principal,
+                    "request-6",
+                    "test",
+                )
+                .await,
+            Err(SecurityError::ConfigurationCandidateImmutable)
+        ));
+
+        let second_model = ConfigDocument {
+            schema_version: 1,
+            objects: vec![lsg_core::ConfigObject::AddressGroup {
+                id: "office-net".into(),
+                name: "Office".into(),
+                entries: vec![lsg_core::IpPrefix {
+                    address: "192.0.2.0".into(),
+                    prefix_length: 24,
+                }],
+            }],
+        };
+        let second = store
+            .create_configuration_candidate(&second_model, Some(1), &principal, "request-7", "test")
+            .await
+            .unwrap();
+        let competing = store
+            .create_configuration_candidate(
+                &second_model,
+                Some(1),
+                &principal,
+                "request-7b",
+                "test",
+            )
+            .await
+            .unwrap();
+        store
+            .save_configuration_validation(
+                &second.candidate_id,
+                &second_model.validate(),
+                &principal,
+                "request-8",
+                "test",
+            )
+            .await
+            .unwrap();
+        store
+            .save_configuration_validation(
+                &competing.candidate_id,
+                &second_model.validate(),
+                &principal,
+                "request-8b",
+                "test",
+            )
+            .await
+            .unwrap();
+        let revision_two = store
+            .commit_configuration_candidate_revision(
+                &second.candidate_id,
+                &principal,
+                "request-9",
+                "test",
+            )
+            .await
+            .unwrap();
+        assert_eq!(revision_two.parent_revision, Some(1));
+        assert_eq!(revision_two.revision, 2);
+        assert!(matches!(
+            store
+                .commit_configuration_candidate_revision(
+                    &competing.candidate_id,
+                    &principal,
+                    "request-competing-commit",
+                    "test",
+                )
+                .await,
+            Err(SecurityError::StaleConfigurationRevision)
+        ));
+        assert_eq!(
+            store.configuration_desired_state().await.unwrap().revision,
+            Some(2)
+        );
+        assert_eq!(
+            store.configuration_running_state().await.unwrap().state,
+            "not_adopted"
+        );
+        let stale = store
+            .create_configuration_candidate(
+                &first_model,
+                Some(1),
+                &principal,
+                "request-stale",
+                "test",
+            )
+            .await;
+        assert!(matches!(
+            stale,
+            Err(SecurityError::StaleConfigurationRevision)
+        ));
+    }
+
+    #[tokio::test]
+    async fn desired_revision_commit_rolls_back_when_audit_storage_fails() {
+        let store = store().await;
+        let principal = Principal {
+            user_id: "test-user".into(),
+            username: "operator".into(),
+            role: Role::SuperAdmin,
+        };
+        let model = ConfigDocument::default();
+        let candidate = store
+            .create_configuration_candidate(&model, None, &principal, "request-1", "test")
+            .await
+            .unwrap();
+        store
+            .save_configuration_validation(
+                &candidate.candidate_id,
+                &model.validate(),
+                &principal,
+                "request-2",
+                "test",
+            )
+            .await
+            .unwrap();
+        sqlx::query("CREATE TRIGGER reject_revision_audit BEFORE INSERT ON audit_events WHEN NEW.operation='configuration.revision.commit' BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .commit_configuration_candidate_revision(
+                    &candidate.candidate_id,
+                    &principal,
+                    "request-3",
+                    "test",
+                )
+                .await,
+            Err(SecurityError::Database(_))
+        ));
+        assert_eq!(
+            store.configuration_desired_state().await.unwrap().revision,
+            None
+        );
+        let revision_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM configuration_revisions")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(revision_count, 0);
+        assert_eq!(
+            store
+                .configuration_candidate(&candidate.candidate_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .committed_revision,
+            None
+        );
+    }
+
+    #[test]
+    fn revision_history_capacity_is_bounded() {
+        assert!(configuration_revision_store_has_capacity_with_incoming(
+            999,
+            256 * 1024 * 1024 - 1,
+            1,
+        ));
+        assert!(!configuration_revision_store_has_capacity_with_incoming(
+            1_000, 0, 1
+        ));
+        assert!(!configuration_revision_store_has_capacity_with_incoming(
+            0,
+            256 * 1024 * 1024,
+            1,
+        ));
+        assert!(!configuration_revision_store_has_capacity_with_incoming(
+            0, -1, 1
+        ));
+        assert!(!configuration_revision_store_has_capacity_with_incoming(
+            0,
+            0,
+            usize::MAX
         ));
     }
 

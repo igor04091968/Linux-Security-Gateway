@@ -142,7 +142,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 
 ## Ограничения
 
-FR-05 содержит только ограниченный candidate/diff/schema-check slice; полный revision/ownership engine отсутствует. Управление Netlink, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd и production deployment не реализованы или не проверены. Native nftables projection пока частичная и помечает неподдержанные поля/expressions как OPAQUE; она не является полным интерпретатором ruleset.
+FR-05 содержит ограниченную typed candidate schema и локальную immutable desired-revision chain с atomic audit/CAS. Schema validation остаётся offline-only, desired revision не отражает running host state и не применяет конфигурацию. Ownership/conflict engine, backend validation, Apply/watchdog/rollback и typed per-field editor отсутствуют. Также не закрыты резервное восстановление, межпользовательский privileged IPC, MFA, установка DEB/systemd и production deployment. Native nftables projection пока частичная и помечает неподдержанные поля/expressions как OPAQUE; она не является полным интерпретатором ruleset.
 
 ## Архитектурные материалы
 
@@ -164,6 +164,8 @@ FR-05 содержит только ограниченный candidate/diff/sche
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
 - [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [ADR-019 candidate configuration store](ARCHITECTURE_DECISION_RECORDS.md#adr-019--revision-checked-candidate-configuration-store)
+- [FR-05 revision lifecycle increment](CONFIGURATION_REVISION_IMPLEMENTATION.md)
+- [ADR-020 desired configuration revision chain](ARCHITECTURE_DECISION_RECORDS.md#adr-020--desired-configuration-revision-chain)
 - [Release readiness matrix](RELEASE_READINESS_MATRIX.md)
 - [Final implementation report](FINAL_IMPLEMENTATION_REPORT.md)
 - [Security acceptance report](SECURITY_ACCEPTANCE_REPORT.md)

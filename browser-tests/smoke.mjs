@@ -327,6 +327,13 @@ try {
   await configurationCandidateRow.getByRole('button', { name: 'Проверить схему' }).click();
   await page.getByRole('status').filter({ hasText: 'Offline schema validation: valid' }).waitFor();
   await page.getByRole('row').filter({ hasText: configurationCandidateId }).getByText('schema valid', { exact: true }).waitFor();
+  await page.getByRole('row').filter({ hasText: configurationCandidateId }).getByRole('button', { name: 'Зафиксировать revision' }).click();
+  await page.getByRole('status').filter({ hasText: 'изменения хоста не выполнялись' }).waitFor();
+  assert.equal((await (await page.request.get(`${normalBase}/api/v1/configuration/desired`)).json()).revision, 1);
+  const hostConfigurationAfterDesiredCommit = await page.request.get(`${normalBase}/api/v1/configuration/running`);
+  assert.equal((await hostConfigurationAfterDesiredCommit.json()).state, 'not_adopted');
+  await page.getByRole('row').filter({ hasText: configurationCandidateId }).getByText('revision 1', { exact: true }).waitFor();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await take(page, 'configuration-candidate-diff-1440x900.png');
   await noHorizontalOverflow(page, 'configuration candidate diff 1440x900');
   await page.goto(`${normalBase}/system/user-manager`, { waitUntil: 'domcontentloaded' });
@@ -457,7 +464,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
-  await page.getByText('LSG 0.3.7', { exact: false }).waitFor();
+  await page.locator('.footer').filter({ hasText: /^LSG \d+\.\d+\.\d+/ }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');

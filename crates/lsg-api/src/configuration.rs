@@ -6,7 +6,8 @@ use axum::{
 };
 use lsg_core::{CONFIG_MAX_ENCODED_BYTES, ChangeSetPreview, ConfigDocument, ConfigValidation};
 use lsg_security::{
-    ConfigurationCandidate, ConfigurationCandidateSummary, Permission, Role, SecurityError,
+    ConfigurationCandidate, ConfigurationCandidateSummary, ConfigurationDesiredState,
+    ConfigurationRevision, Permission, Role, SecurityError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,13 @@ struct CandidateValidationResponse {
     validation: ConfigValidation,
 }
 
+#[derive(Debug, Serialize)]
+struct RevisionCommitResponse {
+    revision: ConfigurationRevision,
+    state: &'static str,
+    apply_available: bool,
+}
+
 fn default_limit() -> i64 {
     50
 }
@@ -56,6 +64,7 @@ pub(crate) fn routes() -> Router<AppState> {
         ));
     Router::new()
         .route("/configuration/running", get(running_state))
+        .route("/configuration/desired", get(desired_state))
         .route("/configuration/candidates", get(list_candidates))
         .route(
             "/configuration/candidates/{candidate_id}",
@@ -69,7 +78,32 @@ pub(crate) fn routes() -> Router<AppState> {
             "/configuration/candidates/{candidate_id}/validate",
             post(validate_candidate),
         )
+        .route(
+            "/configuration/candidates/{candidate_id}/commit",
+            post(commit_candidate),
+        )
         .merge(create)
+}
+
+async fn desired_state(
+    State(state): State<AppState>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<ConfigurationDesiredState>, axum::response::Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        Permission::ConfigView,
+        "configuration.desired.read",
+    )
+    .await?;
+    state
+        .security
+        .configuration_desired_state()
+        .await
+        .map(Json)
+        .map_err(|_| auth::internal_error())
 }
 
 async fn running_state(
@@ -212,6 +246,7 @@ async fn create_candidate(
         validation_valid: candidate.validation.map(|validation| validation.valid),
         created_at: candidate.created_at,
         updated_at: candidate.updated_at,
+        committed_revision: candidate.committed_revision,
     };
     Ok((StatusCode::CREATED, Json(summary)))
 }
@@ -248,22 +283,29 @@ async fn candidate_diff(
     )
     .await?;
     let candidate = load_candidate(&state, &candidate_id).await?;
-    let running = state
+    let desired = state
         .security
-        .configuration_running_state()
+        .configuration_desired_state()
         .await
         .map_err(|_| auth::internal_error())?;
-    if running.revision != candidate.base_revision {
+    if desired.revision != candidate.base_revision {
         return Err(auth::api_error(
             StatusCode::CONFLICT,
             "stale_configuration_revision",
             "Candidate основан на другой ревизии; diff недоступен",
         ));
     }
-    // The current release has not adopted a managed running revision. Until
-    // that gate is implemented, the only truthful preview base is an empty model.
+    let base_model = match candidate.base_revision {
+        Some(revision) => state
+            .security
+            .configuration_revision_document(revision)
+            .await
+            .map_err(|_| auth::internal_error())?
+            .ok_or_else(auth::internal_error)?,
+        None => ConfigDocument::default(),
+    };
     let validation = candidate.model.validate();
-    let diff = ConfigDocument::default().diff(&candidate.model);
+    let diff = base_model.diff(&candidate.model);
     Ok(Json(ChangeSetPreview {
         candidate_id: candidate.candidate_id,
         base_revision: candidate.base_revision,
@@ -272,6 +314,76 @@ async fn candidate_diff(
         dependency_order: validation.dependency_order.clone(),
         validation,
         preview_only: true,
+        apply_available: false,
+    }))
+}
+
+async fn commit_candidate(
+    State(state): State<AppState>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+    Path(candidate_id): Path<String>,
+) -> Result<Json<RevisionCommitResponse>, axum::response::Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        Permission::ConfigEdit,
+        "configuration.revision.commit",
+    )
+    .await?;
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        Permission::ConfigConfirm,
+        "configuration.revision.commit",
+    )
+    .await?;
+    let revision = match state
+        .security
+        .commit_configuration_candidate_revision(
+            &candidate_id,
+            &context.principal,
+            &meta.request_id,
+            &meta.source,
+        )
+        .await
+    {
+        Ok(revision) => revision,
+        Err(SecurityError::NotFound) => {
+            return Err(auth::api_error(
+                StatusCode::NOT_FOUND,
+                "configuration_candidate_not_found",
+                "Candidate не найден",
+            ));
+        }
+        Err(SecurityError::StaleConfigurationRevision) => {
+            return Err(auth::api_error(
+                StatusCode::CONFLICT,
+                "stale_configuration_revision",
+                "Desired revision изменилась; обновите базу candidate",
+            ));
+        }
+        Err(SecurityError::ConfigurationNotValidated) => {
+            return Err(auth::api_error(
+                StatusCode::CONFLICT,
+                "configuration_candidate_not_validated",
+                "Для фиксации revision требуется успешная проверка схемы",
+            ));
+        }
+        Err(SecurityError::ConfigurationRevisionStoreFull) => {
+            return Err(auth::api_error(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "configuration_revision_store_full",
+                "Локальное хранилище revision history достигло установленного лимита",
+            ));
+        }
+        Err(_) => return Err(auth::internal_error()),
+    };
+    Ok(Json(RevisionCommitResponse {
+        revision,
+        state: "stored_desired_not_applied",
         apply_available: false,
     }))
 }

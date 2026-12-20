@@ -104,6 +104,14 @@ struct ConfigurationRunningView {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+struct ConfigurationDesiredView {
+    status: String,
+    revision: Option<i64>,
+    model_digest: Option<String>,
+    object_count: Option<usize>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct ConfigurationCandidateView {
     candidate_id: String,
     base_revision: Option<i64>,
@@ -111,6 +119,7 @@ struct ConfigurationCandidateView {
     object_count: usize,
     state: String,
     validation_valid: Option<bool>,
+    committed_revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1182,6 +1191,7 @@ fn GeneralSetupPage(auth: AuthResponse) -> impl IntoView {
 
 fn refresh_configuration(
     running: RwSignal<Option<ConfigurationRunningView>>,
+    desired: RwSignal<Option<ConfigurationDesiredView>>,
     candidates: RwSignal<Vec<ConfigurationCandidateView>>,
     source: RwSignal<String>,
     loading: RwSignal<bool>,
@@ -1192,6 +1202,10 @@ fn refresh_configuration(
     spawn_local(async move {
         match get_json::<ConfigurationRunningView>("/api/v1/configuration/running").await {
             Ok(value) => running.set(Some(value)),
+            Err(problem) => error.set(Some(problem)),
+        }
+        match get_json::<ConfigurationDesiredView>("/api/v1/configuration/desired").await {
+            Ok(value) => desired.set(Some(value)),
             Err(problem) => error.set(Some(problem)),
         }
         match get_json::<ConfigurationCandidateList>(
@@ -1212,6 +1226,7 @@ fn refresh_configuration(
 #[component]
 fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
     let running = RwSignal::new(None::<ConfigurationRunningView>);
+    let desired = RwSignal::new(None::<ConfigurationDesiredView>);
     let candidates = RwSignal::new(Vec::<ConfigurationCandidateView>::new());
     let source = RwSignal::new(String::new());
     let loading = RwSignal::new(true);
@@ -1226,12 +1241,13 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
         .any(|value| value == "config.validate");
     let csrf_token = auth.csrf_token.clone();
 
-    refresh_configuration(running, candidates, source, loading, error);
+    refresh_configuration(running, desired, candidates, source, loading, error);
 
     let submit_notice = notice;
     let submit_error = error;
     let submit_draft = draft_text;
     let submit_running = running;
+    let submit_desired = desired;
     let submit_candidates = candidates;
     let submit_source = source;
     let submit_loading = loading;
@@ -1249,13 +1265,14 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
                 return;
             }
         };
-        let expected_base_revision = submit_running.get().and_then(|state| state.revision);
+        let expected_base_revision = submit_desired.get().and_then(|state| state.revision);
         let body = serde_json::json!({
             "expected_base_revision": expected_base_revision,
             "model": parsed,
         });
         let csrf = submit_csrf.clone();
         let running = submit_running;
+        let desired = submit_desired;
         let candidates = submit_candidates;
         let source = submit_source;
         let loading = submit_loading;
@@ -1272,7 +1289,7 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
                         "Draft {} сохранён в локальной базе",
                         candidate.candidate_id
                     )));
-                    refresh_configuration(running, candidates, source, loading, error);
+                    refresh_configuration(running, desired, candidates, source, loading, error);
                 }
                 Err(problem) => error.set(Some(problem)),
             }
@@ -1280,6 +1297,11 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
     };
 
     let row_csrf = csrf_token.clone();
+    let can_commit = auth
+        .permissions
+        .iter()
+        .any(|value| value == "config.confirm")
+        && can_edit;
     let candidate_rows = move || {
         candidates
             .get()
@@ -1287,18 +1309,23 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
             .map(|candidate| {
                 let diff_id = candidate.candidate_id.clone();
                 let validate_id = candidate.candidate_id.clone();
+                let commit_id = candidate.candidate_id.clone();
                 let csrf = row_csrf.clone();
+                let commit_csrf = row_csrf.clone();
                 let object_count = candidate.object_count;
+                let is_validated = candidate.validation_valid == Some(true);
                 let validation_status = candidate
                     .validation_valid
                     .map(|valid| if valid { "schema valid" } else { "validation failed" })
                     .unwrap_or("not validated");
+                let committed_revision = candidate.committed_revision;
                 let validate_action = move |_| {
                     let id = validate_id.clone();
                     let csrf = csrf.clone();
                     let error = error;
                     let notice = notice;
                     let running = running;
+                    let desired = desired;
                     let candidates = candidates;
                     let source = source;
                     let loading = loading;
@@ -1323,6 +1350,7 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
                                         )));
                                         refresh_configuration(
                                             running,
+                                            desired,
                                             candidates,
                                             source,
                                             loading,
@@ -1342,10 +1370,42 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
                         }
                     });
                 };
+                let commit_action = move |_| {
+                    let id = commit_id.clone();
+                    let csrf = commit_csrf.clone();
+                    let error = error;
+                    let notice = notice;
+                    let running = running;
+                    let desired = desired;
+                    let candidates = candidates;
+                    let source = source;
+                    let loading = loading;
+                    spawn_local(async move {
+                        match post_json::<serde_json::Value, _>(
+                            &format!("/api/v1/configuration/candidates/{id}/commit"),
+                            &serde_json::json!({}),
+                            Some(&csrf),
+                        )
+                        .await
+                        {
+                            Ok(response) => {
+                                let revision = response["revision"]["revision"]
+                                    .as_i64().map_or_else(|| "?".to_owned(), |v| v.to_string());
+                                notice.set(Some(format!(
+                                    "Desired revision {revision} сохранена только в LSG; изменения хоста не выполнялись"
+                                )));
+                                refresh_configuration(
+                                    running, desired, candidates, source, loading, error,
+                                );
+                            }
+                            Err(problem) => error.set(Some(problem)),
+                        }
+                    });
+                };
                 view! {
                     <tr>
                         <td class="monospace">{candidate.candidate_id}</td>
-                        <td>{candidate.state}</td>
+                        <td>{committed_revision.map_or_else(|| candidate.state.clone(), |revision| format!("revision {revision}"))}</td>
                         <td>{candidate.base_revision.map_or_else(|| "none".to_owned(), |value| value.to_string())}</td>
                         <td>{object_count}</td>
                         <td>{validation_status}</td>
@@ -1362,6 +1422,7 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
                                     });
                                 }>{"Diff"}</button>
                                 <button class="button small secondary" type="button" hidden=move || !can_validate on:click=validate_action>{"Проверить схему"}</button>
+                                <button class="button small primary" type="button" hidden=move || !can_commit || committed_revision.is_some() || !is_validated on:click=commit_action>{"Зафиксировать revision"}</button>
                             </div>
                         </td>
                     </tr>
@@ -1382,15 +1443,21 @@ fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
                 <dt>"Ревизия"</dt><dd>{move || running.get().and_then(|state| state.revision).map_or_else(|| "—".into(), |value| value.to_string())}</dd>
                 <dt>"Источник drafts"</dt><dd>{move || source.get()}</dd>
             </dl>
-            <button class="button secondary" type="button" disabled=move || loading.get() on:click=move |_| refresh_configuration(running, candidates, source, loading, error)>"Обновить список"</button>
+            <h3>"Desired revision (локальная модель)"</h3>
+            <dl class="status-list"><dt>"Состояние"</dt><dd>{move || desired.get().map(|state| state.status).unwrap_or_else(|| "unknown".into())}</dd>
+                <dt>"Revision"</dt><dd>{move || desired.get().and_then(|state| state.revision).map_or_else(|| "—".into(), |value| value.to_string())}</dd>
+                <dt>"Объектов"</dt><dd>{move || desired.get().and_then(|state| state.object_count).map_or_else(|| "—".into(), |value| value.to_string())}</dd>
+                <dt>"Digest SHA-256"</dt><dd class="monospace">{move || desired.get().and_then(|state| state.model_digest).unwrap_or_else(|| "—".into())}</dd>
+            </dl>
+            <button class="button secondary" type="button" disabled=move || loading.get() on:click=move |_| refresh_configuration(running, desired, candidates, source, loading, error)>"Обновить список"</button>
         </section>
             <section class="panel" hidden=move || !can_edit>
                 <h2>"Новый candidate"</h2>
                 <p class="muted">"JSON должен соответствовать schema version 1. Типы объектов и все поля проверяются сервером. Секреты и raw kernel messages схема не принимает."</p>
-                <form on:submit=submit>
+                <form class="configuration-draft-form" on:submit=submit>
                     <label for="configuration-model">"Configuration model JSON"</label>
-                    <textarea id="configuration-model" rows="8" maxlength="1048576" autocomplete="off" spellcheck="false" prop:value=move || draft_text.get() on:input=move |event| draft_text.set(event_target_value(&event))></textarea>
-                    <button class="button primary" type="submit" disabled=move || loading.get() || running.get().is_none()>"Сохранить draft"</button>
+                    <textarea id="configuration-model" class="configuration-editor" rows="8" maxlength="1048576" autocomplete="off" spellcheck="false" prop:value=move || draft_text.get() on:input=move |event| draft_text.set(event_target_value(&event))></textarea>
+                    <button class="button primary" type="submit" disabled=move || loading.get() || desired.get().is_none()>"Сохранить draft"</button>
                 </form>
             </section>
         <section class="panel">

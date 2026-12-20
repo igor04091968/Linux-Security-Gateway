@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review of the 0.3.7 implementation increment, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.8, not production acceptance.
 
 ## Verified controls
 
@@ -8,7 +8,8 @@
 - The API requires an authenticated session and server-side permissions for candidate and diagnostics operations. Candidate writes also require CSRF validation and object-type role checks.
 - Candidate bodies, object counts, issue counts, page sizes, SQLite input, draft count (100), and total draft storage (64 MiB) are bounded. Candidate data and its audit record commit in one database transaction.
 - Periodic monitoring reads consume only fixed, size-limited `/proc` files. They do not write audit rows or log metric values; the metrics endpoint is session-protected.
-- The candidate engine has no host apply path, Netlink write path, shell execution, ownership transfer, or running-revision commit. The running state is explicitly `not_adopted`.
+- Candidate confirmation creates an immutable local desired revision through an atomic CAS and audit transaction. The observed running state remains `not_adopted`; this action has no host apply path, Netlink write, shell execution, or ownership transfer.
+- Desired revision history is capped at 1,000 revisions / 256 MiB. SQLite triggers reject revision row mutation/deletion and mutation of committed candidates.
 - Netlink discovery uses fixed read-only dump builders. API and WASM dependency-boundary checks pass.
 - nftables expression projection is bounded per expression and dump; unknown attribute values and raw frames remain local to the agent. IPC/API expose only typed known fields, and unknown semantics retain the OPAQUE/PARTIAL state.
 - The API rejects root and network administration capability. The agent self-test did not open a Netlink socket or execute privileged operations.

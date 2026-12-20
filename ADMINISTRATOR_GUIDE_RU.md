@@ -20,7 +20,7 @@
 
 ## Изменение системы
 
-В версии 0.3.6 есть ограниченная страница `System → Configuration Candidates` для drafts schema version 1, offline-проверки и просмотра object diff. Форма принимает строгий JSON; сервер проверяет типы объектов, права роли, размер и базовую ревизию. Running configuration остаётся `not_adopted`. Ownership transfer и операция Apply отсутствуют. `schema_validated` подтверждает только статические проверки модели и не является подтверждением готовности к применению. Просмотренные snapshots не дают LSG права владения объектами.
+В версии 0.3.8 страница `System → Configuration Candidates` поддерживает ограниченные drafts schema version 1, offline-проверку, object diff и подтверждение локальной desired revision. Форма принимает строгий JSON; сервер проверяет типы объектов, права роли, размер и базовую ревизию. Desired revisions образуют неизменяемую цепочку с optimistic concurrency control и атомарной записью аудита. Running configuration остаётся `not_adopted`: владение host-конфигурацией, backend validation и операция Apply отсутствуют. `schema_validated` подтверждает только статические проверки модели и не является подтверждением готовности к применению. Просмотренные snapshots не дают LSG права владения объектами.
 
 ## Журналы и данные
 

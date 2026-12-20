@@ -152,3 +152,15 @@ This decision does not imply network telemetry: link, route, firewall counter, c
 Configuration intent имеет строго типизированную versioned schema в `lsg-core`. Объекты охватывают ограниченные interface, address-group, route и stateless firewall-rule intents. Неизвестные поля и schema versions отклоняются; candidate ограничен 5,000 объектами и 1 MiB. Семантический digest нормализует порядок объектов и address-group entries. Validator проверяет идентификаторы, семейства адресов, references, route keys и явный порядок правил и возвращает детерминированный dependency order.
 
 SQLite хранит drafts и schema-validation report. Draft создаётся только относительно текущей managed revision; до adoption running state остаётся `not_adopted` с `revision=null`. Создание draft или сохранение результата validation транзакционно фиксируется с audit event. API проверяет CSRF, серверный RBAC и дополнительную область типа объекта для FirewallAdmin/NetworkAdmin. Эта версия не применяет модели, не принимает ownership, не имеет running revision commit, device/kernel validator, backend plan, backup, watchdog или rollback. `schema_validated` означает только offline schema/reference checks и не является разрешением на Apply.
+
+_Примечание: фактический scope ADR-019 зафиксирован на версии 0.3.5; desired revision lifecycle уточнён ADR-020._
+
+## ADR-020 · Desired configuration revision chain
+
+**Статус:** принято для локальной FR-05 модели версии 0.3.8; это решение не разрешает host Apply.
+
+Наблюдаемая конфигурация хоста и желаемая модель LSG хранятся раздельно. `running_revision` остаётся nullable и не обновляется фиксацией drafts. Новая SQLite-цепочка `configuration_revisions` хранит неизменяемые schema-validated модели и ссылку на parent revision; `configuration_state.desired_revision` указывает на текущую желаемую ревизию. Candidate создаётся против текущей `desired_revision`, а не против `running_revision`.
+
+Локальная фиксация требует одновременно `config.edit` и `config.confirm`, успешной schema/reference validation и optimistic compare-and-swap базовой ревизии. Revision insert, pointer update, candidate seal и audit event входят в одну SQLite transaction. Любая ошибка, включая неудачу аудита и конкурентное обновление базы, отменяет transaction. Успешно зафиксированный candidate неизменяем; повтор операции возвращает ту же revision. Diff строится от parent revision.
+
+Этот переход меняет только модель и аудит базы LSG. Он не изменяет интерфейсы, адреса, маршруты, nftables, conntrack, службы, файлы хоста или network namespace; не запускает shell/Netlink и возвращает `apply_available=false`. Поэтому API явно обозначает состояние как `stored_desired_not_applied`, а observed host остаётся `not_adopted`. Полный ownership/conflict model, backend capability validation, резервирование, Apply, watchdog и rollback остаются отдельными FR-05–07 gates.
