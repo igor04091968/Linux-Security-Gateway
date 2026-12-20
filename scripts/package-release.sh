@@ -64,6 +64,20 @@ install -m 0644 packaging/sysusers.d/lsg.conf "$STAGE/usr/lib/sysusers.d/lsg.con
 install -m 0644 README.md DEPLOYMENT_GUIDE_RU.md ADMINISTRATOR_GUIDE_RU.md RELEASE_NOTES.md \
     "$STAGE/usr/share/doc/lsg-standalone/"
 python3 scripts/generate-sbom.py "$STAGE/usr/share/doc/lsg-standalone/sbom.spdx.json"
+python3 - "$STAGE/usr/share/doc/lsg-standalone/sbom.spdx.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    document = json.load(source)
+names = {package["name"] for package in document["packages"]}
+required = {"lsg-api", "lsg-agent", "lsgctl", "lsg-web", "leptos"}
+missing = sorted(required - names)
+if missing:
+    raise SystemExit(f"SBOM omits shipped application components: {', '.join(missing)}")
+if document.get("spdxVersion") != "SPDX-2.3":
+    raise SystemExit("SBOM must use SPDX-2.3")
+PY
 
 cat >"$STAGE/DEBIAN/control" <<EOF
 Package: lsg-standalone

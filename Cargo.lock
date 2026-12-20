@@ -1478,7 +1478,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lsg-agent"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-api"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "axum",
  "axum-server",
@@ -1523,15 +1523,16 @@ dependencies = [
 
 [[package]]
 name = "lsg-core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
 name = "lsg-ipc"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "lsg-core",
  "serde",
@@ -1542,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-netfilter"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "netlink-packet-core",
  "netlink-packet-netfilter",
@@ -1550,13 +1551,15 @@ dependencies = [
 
 [[package]]
 name = "lsg-security"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "argon2",
  "base64",
  "libc",
+ "lsg-core",
  "rand_core 0.6.4",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "sqlx",
  "subtle",
@@ -1567,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-web"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "gloo-net",
  "gloo-timers",
@@ -1581,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "lsgctl"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "libc",
  "lsg-core",

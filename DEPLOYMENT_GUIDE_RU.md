@@ -35,7 +35,7 @@ LSG_TLS_CERT=/etc/lsg/server.crt
 LSG_TLS_KEY=/etc/lsg/server.key
 ```
 
-Сертификат и ключ должны совпадать. LSG не изменяет системное certificate store и не выдаёт публичные сертификаты. До настройки TLS не включайте API unit. Оба units по умолчанию работают с пустым набором Linux capabilities; API привязан к loopback. При доступе через reverse proxy сначала отдельно проверьте proxy allowlist и `LSG_TRUSTED_PROXIES`.
+Сертификат и ключ должны совпадать. LSG не изменяет системное certificate store и не выдаёт публичные сертификаты. API systemd unit установлен с `LSG_REQUIRE_TLS=1` и откажется запускаться без пары сертификат/ключ; до настройки TLS не включайте его. Оба units по умолчанию работают с пустым набором Linux capabilities; API привязан к loopback. При доступе через reverse proxy сначала отдельно проверьте proxy allowlist и `LSG_TRUSTED_PROXIES`.
 
 Создайте первого администратора под service UID:
 

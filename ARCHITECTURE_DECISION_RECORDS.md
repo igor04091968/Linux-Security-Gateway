@@ -144,3 +144,11 @@ IPv4 и IPv6 conntrack запрашиваются двумя последова�
 Initial resource metrics are read from four fixed procfs files (`/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`) using a per-file byte bound. Paths are constants; API clients cannot supply paths or commands. CPU is exposed as cumulative ticks because a single sample cannot reliably produce utilization. Missing/malformed fields stay absent and lower snapshot completeness. DEMO returns explicit synthetic values without opening procfs.
 
 This decision does not imply network telemetry: link, route, firewall counter, conntrack-statistics, drift and periodic collectors are not implemented. Their state is visible as `not_implemented`; complete FR-04 acceptance remains open. API access requires an authenticated `diagnostics.view` session and audits only the operation outcome, never metric values.
+
+## ADR-019 · Revision-checked candidate configuration store
+
+**Статус:** принято для partial FR-05 implementation в 0.3.5; runtime ownership и apply не разрешены.
+
+Configuration intent имеет строго типизированную versioned schema в `lsg-core`. Объекты охватывают ограниченные interface, address-group, route и stateless firewall-rule intents. Неизвестные поля и schema versions отклоняются; candidate ограничен 5,000 объектами и 1 MiB. Семантический digest нормализует порядок объектов и address-group entries. Validator проверяет идентификаторы, семейства адресов, references, route keys и явный порядок правил и возвращает детерминированный dependency order.
+
+SQLite хранит drafts и schema-validation report. Draft создаётся только относительно текущей managed revision; до adoption running state остаётся `not_adopted` с `revision=null`. Создание draft или сохранение результата validation транзакционно фиксируется с audit event. API проверяет CSRF, серверный RBAC и дополнительную область типа объекта для FirewallAdmin/NetworkAdmin. Эта версия не применяет модели, не принимает ownership, не имеет running revision commit, device/kernel validator, backend plan, backup, watchdog или rollback. `schema_validated` означает только offline schema/reference checks и не является разрешением на Apply.

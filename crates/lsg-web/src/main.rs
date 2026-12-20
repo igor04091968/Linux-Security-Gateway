@@ -98,6 +98,28 @@ struct AuditList {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+struct ConfigurationRunningView {
+    state: String,
+    revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct ConfigurationCandidateView {
+    candidate_id: String,
+    base_revision: Option<i64>,
+    model_digest: String,
+    object_count: usize,
+    state: String,
+    validation_valid: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct ConfigurationCandidateList {
+    source: String,
+    items: Vec<ConfigurationCandidateView>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct RoutingView {
     snapshot_id: String,
     captured_at_utc: String,
@@ -510,6 +532,7 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
                 "/system/groups" => view! { <RolesPage /> }.into_any(),
                 "/system/sessions" => view! { <SessionsPage auth=auth.clone() /> }.into_any(),
                 "/system/general" => view! { <GeneralSetupPage auth=auth.clone() /> }.into_any(),
+                "/system/configuration" => view! { <ConfigurationCandidatesPage auth=auth.clone() /> }.into_any(),
                 "/status/authentication-logs" => view! { <AuditPage endpoint="auth-logs" title="Authentication Logs" /> }.into_any(),
                 "/status/audit-logs" => view! { <AuditPage endpoint="audit" title="Audit Logs" /> }.into_any(),
                 _ => view! { <NotImplemented path=path.clone() /> }.into_any(),
@@ -525,6 +548,7 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
 fn has_page_permission(path: &str, permissions: &[String]) -> bool {
     let required = match path {
         "/system/user-manager" => Some("users.view"),
+        "/system/configuration" => Some("config.view"),
         "/firewall/discovery" => Some("diagnostics.view"),
         "/interfaces/assignments"
         | "/interfaces/vlans"
@@ -567,6 +591,7 @@ fn route_breadcrumb(path: &str) -> String {
         "/system/groups" => "System / Groups / Roles".to_owned(),
         "/system/sessions" => "System / Sessions".to_owned(),
         "/system/general" => "System / General Setup".to_owned(),
+        "/system/configuration" => "System / Configuration Candidates".to_owned(),
         "/status/authentication-logs" => "Status / Authentication Logs".to_owned(),
         "/status/audit-logs" => "Status / Audit Logs".to_owned(),
         "/interfaces/assignments" => "Interfaces / Assignments".to_owned(),
@@ -1152,6 +1177,235 @@ fn GeneralSetupPage(auth: AuthResponse) -> impl IntoView {
             <Show when=move || message.get().is_some()><div class="notice info" role="status">{move || message.get().unwrap_or_default()}<Show when=move || password_changed.get()><a class="button primary" href="/">"Войти с новым паролем"</a></Show></div></Show>
         </section>
         <section class="panel"><h2>"TLS и reverse proxy"</h2><p>"HTTPS включается через LSG_TLS_CERT и LSG_TLS_KEY. Reverse proxy не доверяется по умолчанию; только адреса LSG_TRUSTED_PROXIES могут сообщать схему и внешний Host."</p><p class="muted">"Установка сертификатов в системное хранилище и занятие портов 80/443 не выполняются."</p></section>
+    }
+}
+
+fn refresh_configuration(
+    running: RwSignal<Option<ConfigurationRunningView>>,
+    candidates: RwSignal<Vec<ConfigurationCandidateView>>,
+    source: RwSignal<String>,
+    loading: RwSignal<bool>,
+    error: RwSignal<Option<String>>,
+) {
+    loading.set(true);
+    error.set(None);
+    spawn_local(async move {
+        match get_json::<ConfigurationRunningView>("/api/v1/configuration/running").await {
+            Ok(value) => running.set(Some(value)),
+            Err(problem) => error.set(Some(problem)),
+        }
+        match get_json::<ConfigurationCandidateList>(
+            "/api/v1/configuration/candidates?limit=50&offset=0",
+        )
+        .await
+        {
+            Ok(value) => {
+                source.set(value.source);
+                candidates.set(value.items);
+            }
+            Err(problem) => error.set(Some(problem)),
+        }
+        loading.set(false);
+    });
+}
+
+#[component]
+fn ConfigurationCandidatesPage(auth: AuthResponse) -> impl IntoView {
+    let running = RwSignal::new(None::<ConfigurationRunningView>);
+    let candidates = RwSignal::new(Vec::<ConfigurationCandidateView>::new());
+    let source = RwSignal::new(String::new());
+    let loading = RwSignal::new(true);
+    let error = RwSignal::new(None::<String>);
+    let notice = RwSignal::new(None::<String>);
+    let draft_text = RwSignal::new(String::new());
+    let selected_diff = RwSignal::new(None::<String>);
+    let can_edit = auth.permissions.iter().any(|value| value == "config.edit");
+    let can_validate = auth
+        .permissions
+        .iter()
+        .any(|value| value == "config.validate");
+    let csrf_token = auth.csrf_token.clone();
+
+    refresh_configuration(running, candidates, source, loading, error);
+
+    let submit_notice = notice;
+    let submit_error = error;
+    let submit_draft = draft_text;
+    let submit_running = running;
+    let submit_candidates = candidates;
+    let submit_source = source;
+    let submit_loading = loading;
+    let submit_csrf = csrf_token.clone();
+    let submit = move |event: ev::SubmitEvent| {
+        event.prevent_default();
+        let notice = submit_notice;
+        let error = submit_error;
+        notice.set(None);
+        error.set(None);
+        let parsed = match serde_json::from_str::<serde_json::Value>(&submit_draft.get()) {
+            Ok(value) => value,
+            Err(_) => {
+                error.set(Some("JSON синтаксически некорректен".into()));
+                return;
+            }
+        };
+        let expected_base_revision = submit_running.get().and_then(|state| state.revision);
+        let body = serde_json::json!({
+            "expected_base_revision": expected_base_revision,
+            "model": parsed,
+        });
+        let csrf = submit_csrf.clone();
+        let running = submit_running;
+        let candidates = submit_candidates;
+        let source = submit_source;
+        let loading = submit_loading;
+        spawn_local(async move {
+            match post_json::<ConfigurationCandidateView, _>(
+                "/api/v1/configuration/candidates",
+                &body,
+                Some(&csrf),
+            )
+            .await
+            {
+                Ok(candidate) => {
+                    notice.set(Some(format!(
+                        "Draft {} сохранён в локальной базе",
+                        candidate.candidate_id
+                    )));
+                    refresh_configuration(running, candidates, source, loading, error);
+                }
+                Err(problem) => error.set(Some(problem)),
+            }
+        });
+    };
+
+    let row_csrf = csrf_token.clone();
+    let candidate_rows = move || {
+        candidates
+            .get()
+            .into_iter()
+            .map(|candidate| {
+                let diff_id = candidate.candidate_id.clone();
+                let validate_id = candidate.candidate_id.clone();
+                let csrf = row_csrf.clone();
+                let object_count = candidate.object_count;
+                let validation_status = candidate
+                    .validation_valid
+                    .map(|valid| if valid { "schema valid" } else { "validation failed" })
+                    .unwrap_or("not validated");
+                let validate_action = move |_| {
+                    let id = validate_id.clone();
+                    let csrf = csrf.clone();
+                    let error = error;
+                    let notice = notice;
+                    let running = running;
+                    let candidates = candidates;
+                    let source = source;
+                    let loading = loading;
+                    spawn_local(async move {
+                        let response = Request::post(&format!(
+                            "/api/v1/configuration/candidates/{id}/validate"
+                        ))
+                        .header("x-csrf-token", &csrf)
+                        .send()
+                        .await;
+                        match response {
+                            Ok(response) if response.ok() => {
+                                match response.json::<serde_json::Value>().await {
+                                    Ok(value) => {
+                                        notice.set(Some(format!(
+                                            "Offline schema validation: {}",
+                                            if value["validation"]["valid"] == true {
+                                                "valid"
+                                            } else {
+                                                "failed"
+                                            }
+                                        )));
+                                        refresh_configuration(
+                                            running,
+                                            candidates,
+                                            source,
+                                            loading,
+                                            error,
+                                        );
+                                    }
+                                    Err(_) => error.set(Some(
+                                        "API вернул некорректный ответ validation".into(),
+                                    )),
+                                }
+                            }
+                            Ok(response) => error.set(Some(format!(
+                                "Validation отклонена: HTTP {}",
+                                response.status()
+                            ))),
+                            Err(_) => error.set(Some("API недоступен".into())),
+                        }
+                    });
+                };
+                view! {
+                    <tr>
+                        <td class="monospace">{candidate.candidate_id}</td>
+                        <td>{candidate.state}</td>
+                        <td>{candidate.base_revision.map_or_else(|| "none".to_owned(), |value| value.to_string())}</td>
+                        <td>{object_count}</td>
+                        <td>{validation_status}</td>
+                        <td class="monospace">{candidate.model_digest.chars().take(16).collect::<String>()}</td>
+                        <td>
+                            <div class="table-actions">
+                                <button class="button small secondary" type="button" on:click=move |_| {
+                                    let id = diff_id.clone();
+                                    spawn_local(async move {
+                                        match get_json::<serde_json::Value>(&format!("/api/v1/configuration/candidates/{id}/diff")).await {
+                                            Ok(value) => selected_diff.set(serde_json::to_string_pretty(&value).ok()),
+                                            Err(problem) => error.set(Some(problem)),
+                                        }
+                                    });
+                                }>{"Diff"}</button>
+                                <button class="button small secondary" type="button" hidden=move || !can_validate on:click=validate_action>{"Проверить схему"}</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            })
+            .collect_view()
+    };
+
+    view! {
+        <div class="page-heading"><div><p class="eyebrow">"SYSTEM · CONFIGURATION"</p><h1>"Configuration Candidates"</h1></div><span class="page-status">"Apply отключён"</span></div>
+        <div class="notice info" role="status">"Сохранение меняет только candidate в локальной базе. Сетевые настройки и работающие службы не затрагиваются."</div>
+        <Show when=move || loading.get()><div class="notice info" role="status">"Загрузка configuration state…"</div></Show>
+        <Show when=move || error.get().is_some()><div class="notice error" role="alert">{move || error.get().unwrap_or_default()}</div></Show>
+        <Show when=move || notice.get().is_some()><div class="notice success" role="status">{move || notice.get().unwrap_or_default()}</div></Show>
+        <section class="panel">
+            <h2>"Running configuration"</h2>
+            <dl class="status-list"><dt>"Состояние"</dt><dd>{move || running.get().map(|state| state.state).unwrap_or_else(|| "unknown".into())}</dd>
+                <dt>"Ревизия"</dt><dd>{move || running.get().and_then(|state| state.revision).map_or_else(|| "—".into(), |value| value.to_string())}</dd>
+                <dt>"Источник drafts"</dt><dd>{move || source.get()}</dd>
+            </dl>
+            <button class="button secondary" type="button" disabled=move || loading.get() on:click=move |_| refresh_configuration(running, candidates, source, loading, error)>"Обновить список"</button>
+        </section>
+            <section class="panel" hidden=move || !can_edit>
+                <h2>"Новый candidate"</h2>
+                <p class="muted">"JSON должен соответствовать schema version 1. Типы объектов и все поля проверяются сервером. Секреты и raw kernel messages схема не принимает."</p>
+                <form on:submit=submit>
+                    <label for="configuration-model">"Configuration model JSON"</label>
+                    <textarea id="configuration-model" rows="8" maxlength="1048576" autocomplete="off" spellcheck="false" prop:value=move || draft_text.get() on:input=move |event| draft_text.set(event_target_value(&event))></textarea>
+                    <button class="button primary" type="submit" disabled=move || loading.get() || running.get().is_none()>"Сохранить draft"</button>
+                </form>
+            </section>
+        <section class="panel">
+            <h2>"Candidates"</h2>
+            <div class="table-scroll"><table class="data-table"><thead><tr><th>"ID"</th><th>"Состояние"</th><th>"Base revision"</th><th>"Объекты"</th><th>"Проверка"</th><th>"Digest SHA-256"</th><th>"Действия"</th></tr></thead>
+                <tbody>{move || candidate_rows()}</tbody>
+            </table></div>
+            <Show when=move || candidates.get().is_empty() && !loading.get()><p class="empty-state">"Candidates отсутствуют"</p></Show>
+        </section>
+        <Show when=move || selected_diff.get().is_some()>
+            <section class="panel" aria-live="polite"><div class="section-heading"><h2>"Semantic object diff"</h2><button class="button small secondary" type="button" on:click=move |_| selected_diff.set(None)>"Закрыть"</button></div>
+                <pre class="code-block">{move || selected_diff.get().unwrap_or_default()}</pre>
+                <p class="muted">"Diff показывает изменения моделей. Kernel operations и Apply не создаются."</p>
+            </section>
+        </Show>
     }
 }
 

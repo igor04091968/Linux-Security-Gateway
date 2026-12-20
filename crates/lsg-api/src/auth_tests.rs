@@ -149,6 +149,161 @@ async fn health_readiness_and_unknown_api_route_keep_their_contract() {
 }
 
 #[tokio::test]
+async fn configuration_candidate_api_validates_and_never_offers_apply() {
+    let (router, security, grant) = fixture(RunMode::Normal, Role::SuperAdmin).await;
+    let running = json(
+        send(
+            &router,
+            Method::GET,
+            "/api/v1/configuration/running",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(running["state"], "not_adopted");
+    assert!(running["revision"].is_null());
+
+    let create = send(
+        &router,
+        Method::POST,
+        "/api/v1/configuration/candidates",
+        Some(&grant.token),
+        Some(&grant.csrf_token),
+        Some(serde_json::json!({
+            "expected_base_revision": null,
+            "model": {
+                "schema_version": 1,
+                "objects": [{
+                    "kind": "interface",
+                    "id": "lan",
+                    "name": "enp2s0",
+                    "mtu": 1500,
+                    "enabled": true
+                }]
+            }
+        })),
+        Some(&local_origin()),
+    )
+    .await;
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let created = json(create).await;
+    let candidate_id = created["candidate_id"].as_str().unwrap();
+    assert_eq!(created["state"], "draft");
+    assert_eq!(created["object_count"], 1);
+    assert!(created.get("model").is_none());
+    assert!(created["validation_valid"].is_null());
+    let page = json(
+        send(
+            &router,
+            Method::GET,
+            "/api/v1/configuration/candidates?limit=10&offset=0",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert!(page["items"][0].get("model").is_none());
+
+    let diff = json(
+        send(
+            &router,
+            Method::GET,
+            &format!("/api/v1/configuration/candidates/{candidate_id}/diff"),
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(diff["preview_only"], true);
+    assert_eq!(diff["apply_available"], false);
+    assert_eq!(diff["diff"]["changes"][0]["change"], "added");
+
+    let validate = send(
+        &router,
+        Method::POST,
+        &format!("/api/v1/configuration/candidates/{candidate_id}/validate"),
+        Some(&grant.token),
+        Some(&grant.csrf_token),
+        None,
+        Some(&local_origin()),
+    )
+    .await;
+    assert_eq!(validate.status(), StatusCode::OK);
+    let validation = json(validate).await;
+    assert_eq!(validation["validation"]["valid"], true);
+    assert_eq!(validation["apply_available"], false);
+    assert_eq!(
+        validation["validation_scope"],
+        "offline_schema_and_reference_checks_only"
+    );
+
+    let loaded = security
+        .configuration_candidate(candidate_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.state, "schema_validated");
+}
+
+#[tokio::test]
+async fn configuration_candidate_api_enforces_role_scope_and_revision() {
+    let (router, _, grant) = fixture(RunMode::Normal, Role::NetworkAdmin).await;
+    let firewall_candidate = send(
+        &router,
+        Method::POST,
+        "/api/v1/configuration/candidates",
+        Some(&grant.token),
+        Some(&grant.csrf_token),
+        Some(serde_json::json!({
+            "expected_base_revision": null,
+            "model": {
+                "schema_version": 1,
+                "objects": [{
+                    "kind": "firewall_rule",
+                    "id": "deny-forward",
+                    "chain": "forward",
+                    "family": "ipv4",
+                    "ordinal": 10,
+                    "source": {"kind":"any"},
+                    "destination": {"kind":"any"},
+                    "protocol": "any",
+                    "action": "drop"
+                }]
+            }
+        })),
+        Some(&local_origin()),
+    )
+    .await;
+    assert_eq!(firewall_candidate.status(), StatusCode::FORBIDDEN);
+
+    let stale_base = send(
+        &router,
+        Method::POST,
+        "/api/v1/configuration/candidates",
+        Some(&grant.token),
+        Some(&grant.csrf_token),
+        Some(serde_json::json!({
+            "expected_base_revision": 44,
+            "model": {"schema_version":1,"objects":[]}
+        })),
+        Some(&local_origin()),
+    )
+    .await;
+    assert_eq!(stale_base.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
 async fn monitoring_is_session_protected_and_marks_unimplemented_network_collectors() {
     let (router, _, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
     let anonymous = send(
@@ -1094,6 +1249,16 @@ fn tls_paths_require_both_materials_and_development_bind_is_loopback() {
             .is_some()
     );
     assert!(tls_paths_from_parts(Some("cert"), None).is_err());
+    assert!(tls_paths_from_parts(None, Some("key")).is_err());
+    assert!(enforce_tls_requirement(true, None).is_err());
+    assert_eq!(enforce_tls_requirement(false, None).unwrap(), None);
+    assert!(
+        enforce_tls_requirement(
+            true,
+            tls_paths_from_parts(Some("cert"), Some("key")).unwrap()
+        )
+        .is_ok()
+    );
     let address = dev_address().unwrap();
     assert!(address.ip().is_loopback());
     assert_eq!(address.port(), 0);

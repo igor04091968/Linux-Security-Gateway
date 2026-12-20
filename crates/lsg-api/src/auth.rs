@@ -799,7 +799,7 @@ fn unauthorized() -> Response {
         "Требуется вход в LSG",
     )
 }
-fn internal_error() -> Response {
+pub(crate) fn internal_error() -> Response {
     api_error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal_error",

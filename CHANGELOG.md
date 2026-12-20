@@ -7,6 +7,13 @@
 - Добавлен read-only IPv4/IPv6 conntrack путь через тот же raw datagram transport: фиксированные CT_GET dumps, tuples/NAT correlation, TCP state, marks, zones, pagination и Diagnostics UI. Источник отдельно выключен по умолчанию.
 - Полный local `scripts/ci.sh` прошёл; cargo audit оставил только разрешённую пометку `paste 1.0.15` (`RUSTSEC-2024-0436`). Runtime permission/oracle, FR-02 full semantics, FR-04–FR-10 и RC 1.0 ещё не закрыты.
 - Добавлен partial FR-04 `/proc` resource snapshot с bounded parsing, server-side DiagnosticsView и explicit synthetic DEMO; сетевые collectors/drift показываются как not implemented.
+- Добавлен partial FR-05 candidate engine: versioned typed model, deterministic semantic digest/diff, reference/family/order validation, bounded SQLite drafts, expected-base check, role-scoped API и транзакционный audit. UI поддерживает создание, diff и schema-check; Apply и ownership transfer отсутствуют.
+
+## 0.3.5 · Configuration candidate engine increment
+
+- Добавлены offline-only typed configuration candidates с лимитами, deterministic validation и object diff.
+- Candidate mutations атомарны с audit в SQLite; API требует CSRF и permission/type scope.
+- Running configuration остаётся `not_adopted`; live backend validation, configuration apply и rollback не реализованы.
 
 ## 0.3.4 · LSG Release Program increment
 

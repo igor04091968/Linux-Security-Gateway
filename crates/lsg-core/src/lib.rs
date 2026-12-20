@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 mod catalog;
+mod configuration;
 mod conntrack;
 mod firewall;
 mod health;
@@ -13,6 +14,12 @@ mod rules;
 mod version;
 
 pub use catalog::{Capability, CapabilityState, NavigationCatalog, NavigationSection, Page};
+pub use configuration::{
+    AddressFamily, AddressSelector, CONFIG_MAX_ENCODED_BYTES, CONFIG_MAX_OBJECTS,
+    CONFIG_MAX_VALIDATION_ISSUES, CONFIG_SCHEMA_VERSION, ChangeSetPreview, ConfigDiff,
+    ConfigDiffKind, ConfigDocument, ConfigObject, ConfigValidation, ConfigValidationIssue,
+    FirewallAction, FirewallChain, FirewallProtocol, IpPrefix, ObjectChange,
+};
 pub use conntrack::{
     ConntrackPage, ConntrackRecord, ConntrackSnapshot, ConntrackSubsystemStatus, ConntrackTuple,
 };

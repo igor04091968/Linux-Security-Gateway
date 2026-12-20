@@ -29,6 +29,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
 mod auth;
+mod configuration;
 mod monitoring;
 mod routing_api;
 
@@ -190,6 +191,27 @@ fn tls_paths() -> Result<Option<(PathBuf, PathBuf)>, String> {
     tls_paths_from_parts(cert.as_deref(), key.as_deref())
 }
 
+fn require_tls_from_env() -> Result<bool, String> {
+    match env::var("LSG_REQUIRE_TLS").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        Ok(_) | Err(env::VarError::NotUnicode(_)) => {
+            Err("LSG_REQUIRE_TLS принимает только 0 или 1".to_owned())
+        }
+    }
+}
+
+fn enforce_tls_requirement(
+    required: bool,
+    paths: Option<(PathBuf, PathBuf)>,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    if required && paths.is_none() {
+        Err("LSG_REQUIRE_TLS=1 требует LSG_TLS_CERT и LSG_TLS_KEY".to_owned())
+    } else {
+        Ok(paths)
+    }
+}
+
 fn trusted_proxies() -> Result<HashSet<IpAddr>, String> {
     env::var("LSG_TRUSTED_PROXIES")
         .unwrap_or_default()
@@ -263,6 +285,7 @@ fn app(state: AppState, root: PathBuf) -> Router {
         )
         .route("/network/routing/{collection}", get(routing_collection))
         .route("/network/routing/routes/{order}", get(routing_route_detail))
+        .merge(configuration::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,
@@ -1886,7 +1909,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let mode = run_mode().map_err(std::io::Error::other)?;
     let address = dev_address().map_err(std::io::Error::other)?;
-    let tls = tls_paths().map_err(std::io::Error::other)?;
+    let tls = enforce_tls_requirement(
+        require_tls_from_env().map_err(std::io::Error::other)?,
+        tls_paths().map_err(std::io::Error::other)?,
+    )
+    .map_err(std::io::Error::other)?;
     let root = web_root();
     if !root.join("index.html").is_file() {
         return Err(format!("Собранный Web UI не найден: {}", root.display()).into());

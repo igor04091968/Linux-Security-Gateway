@@ -8,6 +8,7 @@ use std::{
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use lsg_core::{CONFIG_MAX_ENCODED_BYTES, CONFIG_MAX_OBJECTS, ConfigDocument, ConfigValidation};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -285,6 +286,44 @@ pub enum SecurityError {
     LastSuperAdmin,
     #[error("invalid current password")]
     InvalidCurrentPassword,
+    #[error("candidate is based on a stale running revision")]
+    StaleConfigurationRevision,
+    #[error("configuration candidate exceeds the storage limit")]
+    ConfigurationTooLarge,
+    #[error("stored configuration candidate is corrupt")]
+    CorruptConfiguration,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigurationCandidate {
+    pub candidate_id: String,
+    pub base_revision: Option<i64>,
+    pub model_digest: String,
+    pub model: ConfigDocument,
+    pub state: String,
+    pub validation: Option<ConfigValidation>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigurationCandidateSummary {
+    pub candidate_id: String,
+    pub base_revision: Option<i64>,
+    pub model_digest: String,
+    pub object_count: usize,
+    pub state: String,
+    pub validation_valid: Option<bool>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ConfigurationRunningState {
+    pub state: String,
+    pub revision: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -341,6 +380,217 @@ impl SecurityStore {
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    pub async fn configuration_running_state(
+        &self,
+    ) -> Result<ConfigurationRunningState, SecurityError> {
+        let revision: Option<i64> = sqlx::query_scalar(
+            "SELECT running_revision FROM configuration_state WHERE singleton=1",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(ConfigurationRunningState {
+            state: if revision.is_some() {
+                "managed"
+            } else {
+                "not_adopted"
+            }
+            .to_owned(),
+            revision,
+        })
+    }
+
+    pub async fn create_configuration_candidate(
+        &self,
+        model: &ConfigDocument,
+        expected_base_revision: Option<i64>,
+        principal: &Principal,
+        request_id: &str,
+        source: &str,
+    ) -> Result<ConfigurationCandidate, SecurityError> {
+        let json = serde_json::to_string(model).map_err(|_| SecurityError::CorruptConfiguration)?;
+        if json.len() > CONFIG_MAX_ENCODED_BYTES || model.objects.len() > CONFIG_MAX_OBJECTS {
+            return Err(SecurityError::ConfigurationTooLarge);
+        }
+        let digest = model
+            .digest()
+            .map_err(|_| SecurityError::CorruptConfiguration)?;
+        let candidate_id = random_id();
+        let mut tx = self.pool.begin().await?;
+        let actual_base: Option<i64> = sqlx::query_scalar(
+            "SELECT running_revision FROM configuration_state WHERE singleton=1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if actual_base != expected_base_revision {
+            return Err(SecurityError::StaleConfigurationRevision);
+        }
+        sqlx::query("INSERT INTO configuration_candidates(candidate_id,base_revision,model_json,model_digest,object_count,actor_user_id) VALUES(?,?,?,?,?,?)")
+            .bind(&candidate_id)
+            .bind(expected_base_revision)
+            .bind(&json)
+            .bind(&digest)
+            .bind(model.objects.len() as i64)
+            .bind(&principal.user_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO audit_events(event_id,request_id,user_id,username,role,source,operation,object,result,reason) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .bind(random_id())
+            .bind(request_id)
+            .bind(&principal.user_id)
+            .bind(&principal.username)
+            .bind(principal.role.as_str())
+            .bind(source)
+            .bind("configuration.candidate.create")
+            .bind(&candidate_id)
+            .bind("success")
+            .bind(Option::<String>::None)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.configuration_candidate(&candidate_id)
+            .await?
+            .ok_or(SecurityError::CorruptConfiguration)
+    }
+
+    pub async fn configuration_candidate(
+        &self,
+        candidate_id: &str,
+    ) -> Result<Option<ConfigurationCandidate>, SecurityError> {
+        let row = sqlx::query_as::<_, (String, Option<i64>, String, String, i64, String, Option<String>, String, String)>(
+            "SELECT candidate_id,base_revision,model_json,model_digest,object_count,state,validation_json,created_at,updated_at FROM configuration_candidates WHERE candidate_id=?",
+        )
+        .bind(candidate_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(
+            |(
+                candidate_id,
+                base_revision,
+                model_json,
+                model_digest,
+                object_count,
+                state,
+                validation_json,
+                created_at,
+                updated_at,
+            )| {
+                let model: ConfigDocument = serde_json::from_str(&model_json)
+                    .map_err(|_| SecurityError::CorruptConfiguration)?;
+                if model
+                    .digest()
+                    .map_err(|_| SecurityError::CorruptConfiguration)?
+                    != model_digest
+                    || model_json.len() > CONFIG_MAX_ENCODED_BYTES
+                    || model.objects.len() as i64 != object_count
+                {
+                    return Err(SecurityError::CorruptConfiguration);
+                }
+                let validation: Option<ConfigValidation> = validation_json
+                    .map(|json| {
+                        serde_json::from_str(&json).map_err(|_| SecurityError::CorruptConfiguration)
+                    })
+                    .transpose()?;
+                if (state == "schema_validated")
+                    != validation.as_ref().is_some_and(|report| report.valid)
+                {
+                    return Err(SecurityError::CorruptConfiguration);
+                }
+                Ok(ConfigurationCandidate {
+                    candidate_id,
+                    base_revision,
+                    model_digest,
+                    model,
+                    state,
+                    validation,
+                    created_at,
+                    updated_at,
+                })
+            },
+        )
+        .transpose()
+    }
+
+    pub async fn save_configuration_validation(
+        &self,
+        candidate_id: &str,
+        validation: &ConfigValidation,
+        principal: &Principal,
+        request_id: &str,
+        source: &str,
+    ) -> Result<(), SecurityError> {
+        let report =
+            serde_json::to_string(validation).map_err(|_| SecurityError::CorruptConfiguration)?;
+        let state = if validation.valid {
+            "schema_validated"
+        } else {
+            "draft"
+        };
+        let mut tx = self.pool.begin().await?;
+        let result = sqlx::query("UPDATE configuration_candidates SET state=?,validation_json=?,validation_valid=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE candidate_id=?")
+            .bind(state)
+            .bind(report)
+            .bind(validation.valid)
+            .bind(candidate_id)
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(SecurityError::NotFound);
+        }
+        sqlx::query("INSERT INTO audit_events(event_id,request_id,user_id,username,role,source,operation,object,result,reason) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .bind(random_id())
+            .bind(request_id)
+            .bind(&principal.user_id)
+            .bind(&principal.username)
+            .bind(principal.role.as_str())
+            .bind(source)
+            .bind("configuration.candidate.schema_validate")
+            .bind(candidate_id)
+            .bind(if validation.valid { "success" } else { "failure" })
+            .bind(Option::<String>::None)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn configuration_candidates(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ConfigurationCandidateSummary>, SecurityError> {
+        let rows = sqlx::query_as::<_, (String, Option<i64>, String, i64, String, Option<i64>, String, String)>(
+            "SELECT candidate_id,base_revision,model_digest,object_count,state,validation_valid,created_at,updated_at FROM configuration_candidates ORDER BY created_at DESC,candidate_id LIMIT ? OFFSET ?",
+        )
+        .bind(limit.clamp(1, 100))
+        .bind(offset.clamp(0, 1_000_000))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    candidate_id,
+                    base_revision,
+                    model_digest,
+                    object_count,
+                    state,
+                    validation_valid,
+                    created_at,
+                    updated_at,
+                )| ConfigurationCandidateSummary {
+                    candidate_id,
+                    base_revision,
+                    model_digest,
+                    object_count: object_count as usize,
+                    state,
+                    validation_valid: validation_valid.map(|value| value != 0),
+                    created_at,
+                    updated_at,
+                },
+            )
+            .collect())
     }
 
     pub async fn initialize_admin(
@@ -905,6 +1155,125 @@ mod tests {
 
     async fn store() -> SecurityStore {
         SecurityStore::connect("sqlite::memory:").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn candidates_are_bounded_revision_checked_and_digest_verified() {
+        let store = store().await;
+        assert_eq!(
+            store.configuration_running_state().await.unwrap(),
+            ConfigurationRunningState {
+                state: "not_adopted".into(),
+                revision: None,
+            }
+        );
+        let model = ConfigDocument::default();
+        let principal = Principal {
+            user_id: "test-user".into(),
+            username: "operator".into(),
+            role: Role::SuperAdmin,
+        };
+        let candidate = store
+            .create_configuration_candidate(&model, None, &principal, "request-1", "local-test")
+            .await
+            .unwrap();
+        assert_eq!(candidate.base_revision, None);
+        assert_eq!(candidate.model_digest, model.digest().unwrap());
+        assert_eq!(candidate.model, model);
+        assert_eq!(candidate.state, "draft");
+        assert!(candidate.validation.is_none());
+
+        let stale = store
+            .create_configuration_candidate(&model, Some(1), &principal, "request-2", "local-test")
+            .await;
+        assert!(matches!(
+            stale,
+            Err(SecurityError::StaleConfigurationRevision)
+        ));
+        assert_eq!(
+            store.configuration_candidates(10, 0).await.unwrap().len(),
+            1
+        );
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_events WHERE operation='configuration.candidate.create'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(audit_count, 1);
+    }
+
+    #[tokio::test]
+    async fn candidate_schema_validation_is_persisted_without_apply_state() {
+        let store = store().await;
+        let principal = Principal {
+            user_id: "test-user".into(),
+            username: "operator".into(),
+            role: Role::SuperAdmin,
+        };
+        let candidate = store
+            .create_configuration_candidate(
+                &ConfigDocument::default(),
+                None,
+                &principal,
+                "request-1",
+                "local-test",
+            )
+            .await
+            .unwrap();
+        let report = ConfigDocument::default().validate();
+        store
+            .save_configuration_validation(
+                &candidate.candidate_id,
+                &report,
+                &principal,
+                "request-2",
+                "local-test",
+            )
+            .await
+            .unwrap();
+        let loaded = store
+            .configuration_candidate(&candidate.candidate_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.state, "schema_validated");
+        assert_eq!(loaded.validation, Some(report));
+        assert!(matches!(
+            loaded.state.as_str(),
+            "draft" | "schema_validated"
+        ));
+    }
+
+    #[tokio::test]
+    async fn candidate_write_rolls_back_when_atomic_audit_insert_fails() {
+        let store = store().await;
+        let principal = Principal {
+            user_id: "test-user".into(),
+            username: "operator".into(),
+            role: Role::SuperAdmin,
+        };
+        sqlx::query("CREATE TRIGGER reject_configuration_audit BEFORE INSERT ON audit_events WHEN NEW.operation='configuration.candidate.create' BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let result = store
+            .create_configuration_candidate(
+                &ConfigDocument::default(),
+                None,
+                &principal,
+                "request-failed",
+                "local-test",
+            )
+            .await;
+        assert!(matches!(result, Err(SecurityError::Database(_))));
+        assert!(
+            store
+                .configuration_candidates(10, 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

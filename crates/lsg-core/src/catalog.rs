@@ -59,6 +59,12 @@ impl NavigationCatalog {
                     ("sessions", "Sessions", "/system/sessions", "MENU-006"),
                     ("advanced", "Advanced", "/system/advanced", "MENU-001"),
                     (
+                        "configuration",
+                        "Configuration Candidates",
+                        "/system/configuration",
+                        "FR-05",
+                    ),
+                    (
                         "certificates",
                         "Certificates",
                         "/system/certificates",
@@ -189,6 +195,7 @@ impl NavigationCatalog {
                         capability_id: match *path {
                             "/status/system" => "status.system",
                             "/status/monitoring" => "status.monitoring",
+                            "/system/configuration" => "config.candidates",
                             "/help/about" => "help.about",
                             "/system/general" => "system.general",
                             "/system/user-manager" => "system.users",
@@ -220,6 +227,13 @@ impl NavigationCatalog {
             .collect();
 
         let capabilities = vec![
+            Capability {
+                id: "config.candidates".to_owned(),
+                label: "Configuration candidates".to_owned(),
+                state: CapabilityState::Partial,
+                module: Some("configuration_engine".to_owned()),
+                note: "Можно хранить, проверять и сравнивать ограниченные drafts; running state ещё не принят, Apply отсутствует.".to_owned(),
+            },
             Capability {
                 id: "dashboard.overview".to_owned(),
                 label: "Dashboard shell and API overview".to_owned(),

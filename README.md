@@ -128,7 +128,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 
 ## Workspace
 
-- `lsg-core` — DTO и каталог capabilities.
+- `lsg-core` — discovery DTO, каталог capabilities и ограниченная offline candidate schema.
 - `lsg-security` — SQLite, Argon2id, сессии, RBAC, rate limiting и аудит.
 - `lsg-api` — непривилегированный Axum API и раздача WASM.
 - `lsg-web` — Leptos CSR/WASM WebConfigurator.
@@ -141,7 +141,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 
 ## Ограничения
 
-Конфигурационный engine, управление Netlink, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd, production deployment и reverse proxy не реализованы. Native nftables projection пока частичная и помечает неподдержанные поля/expressions как OPAQUE; она не является полным интерпретатором ruleset.
+FR-05 содержит только ограниченный candidate/diff/schema-check slice; полный revision/ownership engine отсутствует. Управление Netlink, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd и production deployment не реализованы или не проверены. Native nftables projection пока частичная и помечает неподдержанные поля/expressions как OPAQUE; она не является полным интерпретатором ruleset.
 
 ## Архитектурные материалы
 
@@ -160,3 +160,9 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 - [Отчёт TASK-003.2](TASK-003.2_IMPLEMENTATION_REPORT.md)
 - [Read-only nftables discovery](FIREWALL_DISCOVERY.md)
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
+- [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
+- [ADR-019 candidate configuration store](ARCHITECTURE_DECISION_RECORDS.md#adr-019--revision-checked-candidate-configuration-store)
+- [Release readiness matrix](RELEASE_READINESS_MATRIX.md)
+- [Final implementation report](FINAL_IMPLEMENTATION_REPORT.md)
+- [Security acceptance report](SECURITY_ACCEPTANCE_REPORT.md)
+- [Compatibility matrix](COMPATIBILITY_MATRIX.md)

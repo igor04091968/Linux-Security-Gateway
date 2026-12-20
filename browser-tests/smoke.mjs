@@ -288,6 +288,7 @@ try {
     ['/system/groups', 'Groups / Roles', 'task002-groups-roles-1440x900.png'],
     ['/system/sessions', 'Sessions', 'task002-sessions-1440x900.png'],
     ['/system/general', 'General Setup', 'task002-general-setup-1440x900.png'],
+    ['/system/configuration', 'Configuration Candidates', 'configuration-candidates-empty-1440x900.png'],
     ['/status/authentication-logs', 'Authentication Logs', 'task002-authentication-logs-1440x900.png'],
     ['/status/audit-logs', 'Audit Logs', 'task002-audit-logs-1440x900.png'],
   ];
@@ -300,6 +301,21 @@ try {
     await take(page, screenshot);
     await noHorizontalOverflow(page, `${title} 1440x900`);
   }
+  await page.goto(`${normalBase}/system/configuration`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('not_adopted', { exact: true }).waitFor();
+  await page.locator('#configuration-model').fill('{"schema_version":1,"objects":[]}');
+  await page.getByRole('button', { name: 'Сохранить draft' }).click();
+  await page.getByRole('status').filter({ hasText: 'сохранён в локальной базе' }).waitFor();
+  const configurationCandidateRow = page.getByRole('row').filter({ hasText: 'draft' });
+  await configurationCandidateRow.waitFor();
+  const configurationCandidateId = await configurationCandidateRow.locator('td').first().innerText();
+  await configurationCandidateRow.getByRole('button', { name: 'Diff' }).click();
+  await page.getByRole('heading', { name: 'Semantic object diff' }).waitFor();
+  await configurationCandidateRow.getByRole('button', { name: 'Проверить схему' }).click();
+  await page.getByRole('status').filter({ hasText: 'Offline schema validation: valid' }).waitFor();
+  await page.getByRole('row').filter({ hasText: configurationCandidateId }).getByText('schema valid', { exact: true }).waitFor();
+  await take(page, 'configuration-candidate-diff-1440x900.png');
+  await noHorizontalOverflow(page, 'configuration candidate diff 1440x900');
   await page.goto(`${normalBase}/system/user-manager`, { waitUntil: 'domcontentloaded' });
   await page.locator('#new-username').fill('viewer-browser');
   await page.locator('#new-password').fill('viewer-browser-password-81');
@@ -400,6 +416,11 @@ try {
   await page.getByRole('heading', { name: 'User Manager' }).waitFor();
   await take(page, 'task002-user-manager-390x844.png');
   await noHorizontalOverflow(page, 'User Manager 390x844');
+  await page.goto(`${normalBase}/system/configuration`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { name: 'Configuration Candidates' }).waitFor();
+  await page.getByText('not_adopted', { exact: true }).waitFor();
+  await noHorizontalOverflow(page, 'Configuration Candidates 390x844');
+  await take(page, 'configuration-candidates-390x844.png');
 
   // Смена пароля отзывает серверную сессию и требует повторного входа.
   const changedPassword = `${activePassword}-rotated-once`;
@@ -423,7 +444,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
-  await page.getByText('LSG 0.3.4', { exact: false }).waitFor();
+  await page.getByText('LSG 0.3.5', { exact: false }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');

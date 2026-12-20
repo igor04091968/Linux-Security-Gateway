@@ -13,6 +13,7 @@ Environment=LSG_DATABASE_URL=sqlite:///var/lib/lsg/lsg.sqlite3
 Environment=LSG_IPC_SOCKET=/run/lsg/agent.sock
 Environment=LSG_WEB_DIR=/usr/share/lsg/web
 Environment=LSG_DEV_PORT=8443
+Environment=LSG_REQUIRE_TLS=1
 EnvironmentFile=-/etc/lsg/lsg.env
 ExecStart=/usr/bin/lsg-api
 Restart=on-failure

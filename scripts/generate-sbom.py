@@ -23,7 +23,7 @@ nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
 roots = {
     package["id"]
     for package in metadata["packages"]
-    if package["name"] in {"lsg-api", "lsg-agent", "lsgctl"}
+    if package["name"] in {"lsg-api", "lsg-agent", "lsgctl", "lsg-web"}
     and package["source"] is None
 }
 
