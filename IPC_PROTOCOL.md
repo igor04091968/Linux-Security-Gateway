@@ -22,7 +22,7 @@ Read-only discovery команды доступны лишь после явно
 - `list_interface_addresses { ifindex }` → адреса указанного интерфейса;
 - `get_interface_statistics { ifindex }` → статистика указанного интерфейса.
 
-Read-only routing discovery включается отдельно запуском `lsg-agent --listen <private-socket-path> --readonly-routing-discovery`. Команда `get_routing_snapshot` не принимает пользовательских параметров и выполняет только последовательные dump запросы `RTM_GETLINK`, `RTM_GETROUTE`, `RTM_GETRULE`, `RTM_GETNEIGH`, `RTM_GETNEXTHOP`. Она возвращает `AgentRoutingResponse` с typed `RoutingSnapshot`, per-family status и агрегированной диагностикой. Запрос API не может указать raw Netlink, namespace, путь, семейство/тип сообщения или системную команду.
+Read-only routing discovery включается отдельно запуском `lsg-agent --listen <private-socket-path> --readonly-routing-discovery`. Команда `get_routing_snapshot` не принимает пользовательских параметров и выполняет только последовательные dump запросы `RTM_GETLINK`, `RTM_GETADDR`, `RTM_GETROUTE`, `RTM_GETRULE`, `RTM_GETNEIGH`, `RTM_GETNEXTHOP`. Она возвращает `AgentRoutingResponse` с typed `RoutingSnapshot`, per-family status и агрегированной диагностикой. Запрос API не может указать raw Netlink, namespace, путь, семейство/тип сообщения или системную команду.
 
 Команд для сетевой записи, shell, произвольных Netlink messages, nftables или чтения conntrack нет. API не принимает аргументы, позволяющие выбрать Netlink family или message type.
 

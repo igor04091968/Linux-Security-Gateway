@@ -327,9 +327,9 @@ fn App() -> impl IntoView {
         {move || if loading.get() {
             view! { <main class="auth-loading" aria-live="polite">"Проверка защищённой сессии…"</main> }.into_any()
         } else if let Some(auth) = session.get() {
-            view! { <AuthenticatedApp auth=auth /> }.into_any()
+            untrack(|| AuthenticatedApp(AuthenticatedAppProps { auth })).into_any()
         } else {
-            view! { <LoginPage /> }.into_any()
+            untrack(LoginPage).into_any()
         }}
     }
 }
@@ -676,6 +676,29 @@ fn routing_related_value(collection: &str, item: &serde_json::Value) -> String {
     }
 }
 
+fn routing_related_cell(
+    collection: &str,
+    table_id: String,
+    related: String,
+    interface_link: bool,
+) -> impl IntoView {
+    if collection == "routes" {
+        view! {
+            <>
+                <span>{table_id} " · "</span>
+                {if interface_link {
+                    view! { <a href="/status/interfaces">{related}</a> }.into_any()
+                } else {
+                    view! { <span>{related}</span> }.into_any()
+                }}
+            </>
+        }
+        .into_any()
+    } else {
+        view! { <span>{related}</span> }.into_any()
+    }
+}
+
 fn routing_detail_value(collection: &str, item: &serde_json::Value) -> String {
     match collection {
         "routes" => {
@@ -756,7 +779,6 @@ fn RoutingPage(
     let route_type_filter = RwSignal::new(String::new());
     let page = RwSignal::new(0usize);
     let fixed_family = family;
-    let initial_load_started = RwSignal::new(false);
     let load = move |refresh: bool| {
         loading.set(true);
         error.set(None);
@@ -832,12 +854,9 @@ fn RoutingPage(
             loading.set(false);
         });
     };
-    Effect::new(move |_| {
-        if !initial_load_started.get_untracked() {
-            initial_load_started.set(true);
-            load(false);
-        }
-    });
+    // Компонент создаётся один раз при выборе маршрута. Начальный запрос запускается
+    // вне реактивного эффекта, чтобы его собственные обновления сигналов не повторяли GET.
+    load(false);
     let page_count = move || total.get().div_ceil(20).max(1);
     let routes_href = "/diagnostics/routes";
     let tables_href = "/diagnostics/routing-tables";
@@ -854,12 +873,12 @@ fn RoutingPage(
         </nav>
         <section class="panel routing-panel">
             <div class="section-heading"><div><h2>{title}</h2><p class="muted">"Только чтение. Таблицы и записи не изменяются."</p></div>
-                <button class="button secondary" on:click=move |_| load(true)>"Обновить снимок"</button></div>
+                <button class="button secondary" type="button" disabled=move || loading.get() on:click=move |_| { if !loading.get_untracked() { load(true); } } >"Обновить снимок"</button></div>
             <div class="filters routing-filters">
                 <div class="routing-filter-field"><label for="routing-search">"Поиск"</label>
                     <input id="routing-search" type="search" autocomplete="off" placeholder="Адрес, интерфейс, действие…" prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev)) />
                 </div>
-                {if fixed_family.is_none() { view! { <div class="routing-filter-field"><label for="routing-family">"Family"</label><select id="routing-family" prop:value=move || selected_family.get() on:change=move |ev| { selected_family.set(event_target_value(&ev)); page.set(0); load(false); }><option value="all">"IPv4 + IPv6"</option><option value="ipv4">"IPv4"</option><option value="ipv6">"IPv6"</option></select></div> }.into_any() } else { view! { <div class="routing-filter-field"><span class="muted">{family.unwrap_or_default()}</span></div> }.into_any() }}
+                {if fixed_family.is_none() { view! { <div class="routing-filter-field"><label for="routing-family">"Family"</label><select id="routing-family" disabled=move || loading.get() prop:value=move || selected_family.get() on:change=move |ev| { if !loading.get_untracked() { selected_family.set(event_target_value(&ev)); page.set(0); load(false); } }><option value="all">"IPv4 + IPv6"</option><option value="ipv4">"IPv4"</option><option value="ipv6">"IPv6"</option></select></div> }.into_any() } else { view! { <div class="routing-filter-field"><span class="muted">{family.unwrap_or_default()}</span></div> }.into_any() }}
                 {if collection == "routes" { view! { <>
                     <div class="routing-filter-field"><label for="routing-table-filter">"Таблица ID"</label><input id="routing-table-filter" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="любая" prop:value=move || table_filter.get() on:input=move |ev| table_filter.set(event_target_value(&ev)) /></div>
                     <div class="routing-filter-field"><label for="routing-interface-filter">"Интерфейс"</label><input id="routing-interface-filter" autocomplete="off" placeholder="имя" prop:value=move || interface_filter.get() on:input=move |ev| interface_filter.set(event_target_value(&ev)) /></div>
@@ -867,10 +886,10 @@ fn RoutingPage(
                     <div class="routing-filter-field"><label for="routing-protocol-filter">"Protocol"</label><input id="routing-protocol-filter" autocomplete="off" placeholder="kernel, static…" prop:value=move || protocol_filter.get() on:input=move |ev| protocol_filter.set(event_target_value(&ev)) /></div>
                     <div class="routing-filter-field"><label for="routing-type-filter">"Route type"</label><input id="routing-type-filter" autocomplete="off" placeholder="unicast, blackhole…" prop:value=move || route_type_filter.get() on:input=move |ev| route_type_filter.set(event_target_value(&ev)) /></div>
                 </> }.into_any() } else { ().into_any() }}
-                <button class="button secondary" on:click=move |_| { applied_search.set(search.get()); page.set(0); load(false); }>"Найти"</button>
+                <button class="button secondary" type="button" disabled=move || loading.get() on:click=move |_| { if !loading.get_untracked() { applied_search.set(search.get_untracked()); page.set(0); load(false); } } >"Найти"</button>
             </div>
             <Show when=move || loading.get()><div class="notice info" role="status">"Получение read-only снимка…"</div></Show>
-            <Show when=move || error.get().is_some()><div class="notice error" role="alert"><strong>"Не удалось получить данные."</strong>{move || error.get().filter(|value| value.contains("[source_disabled]") || value.contains("[agent_discovery_disabled]")).map(|_| view! { <span class="capability-state unavailable">"LOCAL READ-ONLY выключен"</span> })}<span>{move || error.get().unwrap_or_default()}</span><button class="button secondary" on:click=move |_| load(false)>"Повторить"</button></div></Show>
+            <Show when=move || error.get().is_some()><div class="notice error" role="alert"><strong>"Не удалось получить данные."</strong>{move || error.get().filter(|value| value.contains("[source_disabled]") || value.contains("[agent_discovery_disabled]")).map(|_| view! { <span class="capability-state unavailable">"LOCAL READ-ONLY выключен"</span> })}<span>{move || error.get().unwrap_or_default()}</span><button class="button secondary" type="button" on:click=move |_| load(false)>"Повторить"</button></div></Show>
             <Show when=move || meta.get().is_some()>
                 <div class="routing-meta">
                     <span class="capability-state available">{move || meta.get().map(|value| value.source_label).unwrap_or_default()}</span>
@@ -899,10 +918,11 @@ fn RoutingPage(
                                     let main = routing_main_value(collection, &item);
                                     let related = routing_related_value(collection, &item);
                                     let interface_link = collection == "routes" && item.get("output_interface").and_then(serde_json::Value::as_u64).is_some();
+                                    let related_cell = routing_related_cell(collection, routing_field(&item, "table_id"), related, interface_link);
                                     let detail = routing_detail_value(collection, &item);
                                     let row_state = routing_state_value(collection, &item);
                                     let json = item.to_string();
-                                    view! { <tr><td>{family}</td><th scope="row">{main}</th><td>{if interface_link { view! { <a href="/status/interfaces">{related}</a> }.into_any() } else { view! { <span>{related}</span> }.into_any() }}</td><td>{detail}</td><td>{row_state}</td><td><details><summary>Поля</summary><pre>{json}</pre></details></td></tr> }
+                                    view! { <tr><td>{family}</td><th scope="row">{main}</th><td>{related_cell}</td><td>{detail}</td><td>{row_state}</td><td><details><summary>Поля</summary><pre>{json}</pre></details></td></tr> }
                                 }
                             /></tbody>
                         </table>
@@ -911,9 +931,9 @@ fn RoutingPage(
                 <div class="routing-pagination">
                     <span>{move || format!("{}–{} из {}", offset.get() + usize::from(!items.get().is_empty()), offset.get() + items.get().len(), total.get())}</span>
                     <div>
-                        <button class="button small secondary" disabled=move || page.get() == 0 on:click=move |_| { page.update(|value| *value = value.saturating_sub(1)); load(false);}>{"Назад"}</button>
+                        <button class="button small secondary" type="button" disabled=move || loading.get() || page.get() == 0 on:click=move |_| { let current = page.get_untracked(); if !loading.get_untracked() && current > 0 { page.set(current - 1); load(false); } }>{"Назад"}</button>
                         <span>{move || format!("Страница {} / {}", page.get() + 1, page_count())}</span>
-                        <button class="button small secondary" disabled=move || page.get() + 1 >= page_count() on:click=move |_| { page.update(|value| *value += 1); load(false);}>{"Далее"}</button>
+                        <button class="button small secondary" type="button" disabled=move || loading.get() || (page.get() + 1 >= page_count()) on:click=move |_| { let current = page.get_untracked(); if !loading.get_untracked() && current + 1 < page_count() { page.set(current + 1); load(false); } }>{"Далее"}</button>
                     </div>
                 </div>
             </Show>

@@ -22,6 +22,8 @@
 
 Этот gate относится только к discovery маршрутов, RPDB, neighbour table и nexthops в непривилегированной среде разработки. Он требует корректного `NETLINK_ROUTE` framing и completion, сохранения original datagram до typed decode, отсутствия исходящих операций записи, typed IPC/API/UI передачи, IPv4/IPv6, таблиц с ID выше 255, opaque неизвестных полей, ECMP-связей, server-side RBAC, полного regression CI и десяти runtime циклов с независимым oracle. Результат и ограничения записываются в [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md). Это локальный технический gate, он не закрывает критерии установки, ownership, Apply, rollback или поддержки заявленной матрицы ОС и не меняет исторические решения TASK-000/TASK-003.1.
 
+На 2026-12-20 локальный gate TASK-003.2: **PASS**. Полный `scripts/ci.sh`, 84 Rust-теста, strict Clippy, Release/WASM, browser и HTTPS regression пройдены; 10/10 runtime cycles совпали с независимой проверкой. Это решение не изменяет A00 и не закрывает production/runtime критерии ниже.
+
 ## Будущие проверки продукта
 
 Матрица ОС должна содержать точный релиз Debian/Ubuntu, архитектуру, ядро, systemd, версии модулей и конфигурации конфликтующих менеджеров. Базовый стенд содержит установку с обычным пользователем, отдельную локальную консоль и ранее рабочий admin path. Для сетевых тестов нужны два WAN, LAN, management network, VLAN trunk, v4-only, v6-only и dual-stack клиенты. Трафик проверяется независимым наблюдателем с обеих сторон. Условия и пределы записываются для каждого запуска; отсутствующий результат не считается успехом.

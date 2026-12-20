@@ -82,7 +82,17 @@ async function noHorizontalOverflow(page, label) {
 }
 
 async function take(page, name) {
-  await page.screenshot({ path: path.join(evidence, name) });
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await page.screenshot({ path: path.join(evidence, name) });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await page.waitForTimeout(150);
+    }
+  }
+  throw lastError;
 }
 
 function syntheticNetworkSnapshot() {
@@ -456,6 +466,7 @@ try {
   });
   demoRoutingPage.on('pageerror', error => console.log(`BROWSER_DEMO_PAGE_ERROR=${error.name}`));
   await ensureLogin(demoRoutingPage, demoBase, testUsername, testPassword);
+  const demoRoutingRequestsBeforeNavigation = demoRoutingRequests;
   await demoRoutingPage.goto(`${demoBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
   await demoRoutingPage.waitForFunction(
     () => document.querySelector('.routing-meta') || document.querySelector('.routing-panel [role="alert"]'),
@@ -466,6 +477,7 @@ try {
     await demoRoutingPage.locator('.routing-meta').count(),
     `DEMO routing UI failed; requests=${demoRoutingRequests}, responses=${demoRoutingResponses}, alert=${await demoRoutingPage.locator('.routing-panel [role="alert"]').count()}`,
   );
+  assert.equal(demoRoutingRequests - demoRoutingRequestsBeforeNavigation, 1, 'Начальный snapshot должен запрашиваться один раз');
   assert.ok((await demoRoutingPage.locator('.routing-meta').innerText()).includes('DEMO'));
   await demoRoutingContext.close();
 
@@ -523,9 +535,9 @@ try {
   await page.goto(`${demoBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { level: 1, name: 'Routes' }).waitFor();
   await page.locator('.demo-badge').waitFor();
-  await page.getByText('DEMO · синтетические данные', { exact: true }).waitFor();
+  await page.locator('.routing-meta').getByText('DEMO · синтетические данные', { exact: true }).waitFor();
   await page.getByText('ECMP · 2 paths', { exact: true }).waitFor();
-  await page.getByText('256 · —', { exact: true }).waitFor();
+  await page.getByText('256 · demo1', { exact: true }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'demo0', exact: true }).first().getAttribute('href'), '/status/interfaces');
   await take(page, 'task0032-routes-demo-1440x900.png');
   await noHorizontalOverflow(page, 'routing Routes 1440x900');

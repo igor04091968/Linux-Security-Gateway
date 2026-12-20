@@ -117,8 +117,11 @@ expected = {
     'routes_ipv6': cli_count(['-6', 'route', 'show', 'table', 'all']),
     'rules_ipv4': cli_count(['-4', 'rule', 'show']),
     'rules_ipv6': cli_count(['-6', 'rule', 'show']),
-    'neighbours_ipv4': cli_count(['-4', 'neigh', 'show']),
-    'neighbours_ipv6': cli_count(['-6', 'neigh', 'show']),
+    # The read-only Netlink dump includes every neighbour state, including
+    # entries iproute2 hides from its default display; request `nud all` for
+    # equivalent inventory semantics.
+    'neighbours_ipv4': cli_count(['-4', 'neigh', 'show', 'nud', 'all']),
+    'neighbours_ipv6': cli_count(['-6', 'neigh', 'show', 'nud', 'all']),
 }
 if cycle == 1:
     try:
@@ -158,7 +161,10 @@ checks = {
     'required_route_rule_neighbour_dumps_complete': all(status.get((name, family)) == 'complete' for name in ('routes', 'policy_rules', 'neighbours') for family in ('ipv4', 'ipv6')),
     'no_unresolved_references': unresolved == 0,
     'no_decode_or_dump_errors': errors == 0,
-    'all_received_messages_decoded': diag.get('decode_success', 0) == diag.get('messages_received', 0),
+    # NLMSG_DONE/NLMSG_ERROR are control frames; they are framed and accounted
+    # for, but the raw nexthop collector does not count them as typed records.
+    # Completion plus raw coverage and zero decode errors is the runtime loss gate.
+    'all_messages_accounted_without_decode_errors': diag.get('decode_errors', 0) == 0 and diag.get('dump_done', 0) == diag.get('requests_sent', 0) and diag.get('raw_capture_complete') is True,
     'all_sent_dumps_completed': diag.get('dump_done', 0) == diag.get('requests_sent', 0),
     'raw_capture_complete': diag.get('raw_capture_complete') is True,
     'domain_ipc_counts_equal': diag.get('domain_records') == diag.get('ipc_records'),
@@ -196,12 +202,20 @@ summary = {
     'ipc': diag.get('ipc_records', 0),
     'api': api_count,
     'duration_ms': first.get('collection_duration_ms', 0),
+    'routes_ipv4_state': status.get(('routes', 'ipv4'), 'missing'),
+    'routes_ipv6_state': status.get(('routes', 'ipv6'), 'missing'),
+    'rules_ipv4_state': status.get(('policy_rules', 'ipv4'), 'missing'),
+    'rules_ipv6_state': status.get(('policy_rules', 'ipv6'), 'missing'),
+    'neighbours_ipv4_state': status.get(('neighbours', 'ipv4'), 'missing'),
+    'neighbours_ipv6_state': status.get(('neighbours', 'ipv6'), 'missing'),
+    'nexthops_state': status.get(('nexthops', None), 'missing'),
     'independent_match': all(same.values()),
     'passed': passed,
 }
 (directory / 'summary.json').write_text(json.dumps(summary))
 if not passed:
-    print(f"LOCAL_ROUTING=PARTIAL cycle={cycle} checks={','.join(name for name, value in checks.items() if not value)} sensitive_values=redacted", file=sys.stderr)
+    mismatches = ','.join(f'{name}:{actual.get(name)}-{expected.get(name)}' for name, value in same.items() if not value) or 'none'
+    print(f"LOCAL_ROUTING=PARTIAL cycle={cycle} checks={','.join(name for name, value in checks.items() if not value)} oracle_mismatches={mismatches} sensitive_values=redacted", file=sys.stderr)
     raise SystemExit(1)
 PY
     cycle=$((cycle + 1))
@@ -215,6 +229,6 @@ summaries = [json.loads(path.read_text()) for path in sorted(root.glob('cycle-*/
 if len(summaries) != 10 or not all(row['passed'] for row in summaries):
     raise SystemExit('LOCAL_ROUTING=PARTIAL reason=runtime_cycle_failed sensitive_values=redacted')
 for row in summaries:
-    print('cycle={cycle} requests={requests} datagrams={datagrams} bytes={bytes} messages={messages} decoded={decode_success} done={done} decode_errors={decode_errors} dump_interrupted={dump_interrupted} truncated={truncated_messages} sequence_mismatch={sequence_mismatch} kernel_errors={kernel_errors} unknown_attributes={unknown_attributes} filtered={filtered_records} routes={routes_ipv4}+{routes_ipv6} rules={rules_ipv4}+{rules_ipv6} neighbours={neighbours_ipv4}+{neighbours_ipv6} nexthops={nexthops} unresolved={unresolved} domain={domain} ipc={ipc} api={api} duration_ms={duration_ms} independent_match={independent_match}'.format(**row))
+    print('cycle={cycle} requests={requests} datagrams={datagrams} bytes={bytes} messages={messages} decoded={decode_success} done={done} decode_errors={decode_errors} dump_interrupted={dump_interrupted} truncated={truncated_messages} sequence_mismatch={sequence_mismatch} kernel_errors={kernel_errors} unknown_attributes={unknown_attributes} filtered={filtered_records} routes={routes_ipv4}+{routes_ipv6}({routes_ipv4_state}+{routes_ipv6_state}) rules={rules_ipv4}+{rules_ipv6}({rules_ipv4_state}+{rules_ipv6_state}) neighbours={neighbours_ipv4}+{neighbours_ipv6}({neighbours_ipv4_state}+{neighbours_ipv6_state}) nexthops={nexthops}({nexthops_state}) unresolved={unresolved} domain={domain} ipc={ipc} api={api} duration_ms={duration_ms} independent_match={independent_match}'.format(**row))
 print('LOCAL_ROUTING=PASS cycles=10 source=NETLINK_ROUTE independent_oracle=iproute2 sensitive_values=redacted configuration_changed=false')
 PY

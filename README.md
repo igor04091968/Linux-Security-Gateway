@@ -88,7 +88,7 @@ cargo +1.95.0 test --locked --workspace --exclude lsg-web
 cargo +1.95.0 tree --locked -d
 ```
 
-Скриншоты TASK-001 и TASK-002 находятся в `docs/evidence/`. Результат TASK-001 сохранён в [TASK-001_IMPLEMENTATION_REPORT.md](TASK-001_IMPLEMENTATION_REPORT.md), результат TASK-002 — в [TASK-002_IMPLEMENTATION_REPORT.md](TASK-002_IMPLEMENTATION_REPORT.md).
+Скриншоты находятся в `docs/evidence/`: TASK-001/002, TASK-003.1 и synthetic demo страниц TASK-003.2. Результаты TASK-001, TASK-002 и TASK-003.2 сохранены в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
 
 Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 

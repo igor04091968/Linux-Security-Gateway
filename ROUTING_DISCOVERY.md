@@ -31,3 +31,18 @@ Authenticated read-only API расположен под `/api/v1/network/routing
 Исходные datagram остаются в памяти процесса агента, ограничены общим бюджетом 12 MiB, максимумом 32 dump capture и TTL 45 секунд. В конце снимка агент проверяет, что capture всех отправленных запросов ещё доступен и покрыт framing; при переполнении соответствующие статусы становятся `partial`. Их нельзя прочитать из REST API или отправить обратно в ядро. API response защищён лимитом IPC 256 KiB; превышение завершается ошибкой.
 
 Поддержка индивидуальных NLA и enum зависит от Linux UAPI и версии ядра. Новые корректные поля сохраняются как opaque на raw capture; это не означает их семантическую интерпретацию. Нет multicast drift tracking, атомарного снимка нескольких семейств, управления, Apply, rollback или вычислителя RPDB. Эти функции не включены в TASK-003.2.
+
+## Матрица локальной поддержки TASK-003.2
+
+| Область | Источник/операция | Результат модели и UI | Проверка |
+|---|---|---|---|
+| IPv4/IPv6 links | `RTM_GETLINK` | link snapshot и references по ifindex | полный runtime dump до/после, regression TASK-003.1.1 |
+| Routes/tables | `RTM_GETROUTE` | известные route types, custom table IDs, metrics, ECMP/multipath, opaque NLA | fixtures + 10/10 локальных runtime циклов + `ip -j route show table all` |
+| Policy rules | `RTM_GETRULE` | исходный порядок, равные priority, selectors/actions | fixtures + IPv4/IPv6 counts сверены с `ip -j rule show` |
+| ARP/NDP | `RTM_GETNEIGH` | family, address, optional link-layer address, state/flags, unresolved references | fixtures + 10/10 runtime циклов; oracle использует `ip -j -4 neigh show nud all` и `ip -j -6 neigh show nud all` |
+| Nexthop objects | `RTM_GETNEXTHOP` | IDs, groups, paths и opaque fields | runtime dump завершён, в проверяемом namespace объектов не найдено; fixtures покрывают groups |
+| Запись/применение | нет разрешённой операции | не реализовано | allowlist тесты подтверждают отсутствие исходящих `RTM_NEW*`/`RTM_DEL*` |
+
+Runtime gate 2026-12-20: 10 последовательных циклов завершили по 9 запросов; каждый получил 26 datagram, 268 framed messages, 9 `NLMSG_DONE`, 0 decode/framing/kernel errors и полный raw capture. Typed record counts: 102 IPv4 + 76 IPv6 routes, 3 + 2 policy rules, 21 + 37 neighbours, 0 nexthops; unresolved references = 0. Domain/IPC/API counts совпали (246). Независимая сверка количества записей прошла в каждом цикле. `decode_success=267` при `messages_received=268`: один control frame `NLMSG_DONE` ограниченного nexthop parser учтён как DONE, а не как typed data record; decode errors равны нулю, все девять dump завершены.
+
+Этот результат подтверждает только текущую непривилегированную среду разработки и её namespace. Синтетические скриншоты и полный список ограничений находятся в [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md). Реальные значения интерфейсов, адресов, MAC и топологии в отчёт и изображения не включаются.
