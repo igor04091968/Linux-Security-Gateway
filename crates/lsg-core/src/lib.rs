@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 mod catalog;
+mod conntrack;
+mod firewall;
 mod health;
 mod network;
 mod routing;
@@ -10,6 +12,12 @@ mod rules;
 mod version;
 
 pub use catalog::{Capability, CapabilityState, NavigationCatalog, NavigationSection, Page};
+pub use conntrack::{
+    ConntrackPage, ConntrackRecord, ConntrackSnapshot, ConntrackSubsystemStatus, ConntrackTuple,
+};
+pub use firewall::{
+    AgentFirewallResponse, FirewallDataState, FirewallRecord, FirewallSubsystemStatus,
+};
 pub use health::{HealthReport, ReadinessReport};
 pub use network::{
     AgentNetworkResponse, DiscoveryCapability, DiscoveryDiagnostics, DiscoveryErrorInfo,

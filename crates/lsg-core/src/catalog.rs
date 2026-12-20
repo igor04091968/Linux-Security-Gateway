@@ -87,6 +87,12 @@ impl NavigationCatalog {
                 "Firewall",
                 &[
                     ("rules", "Rules", "/firewall/rules", "MENU-020"),
+                    (
+                        "discovery",
+                        "Read-only Discovery",
+                        "/firewall/discovery",
+                        "FR-02",
+                    ),
                     ("nat", "NAT", "/firewall/nat", "MENU-021"),
                     ("aliases", "Aliases", "/firewall/aliases", "MENU-022"),
                 ],
@@ -151,6 +157,7 @@ impl NavigationCatalog {
                     ),
                     ("arp", "ARP Table", "/diagnostics/arp", "TASK-003.2"),
                     ("ndp", "NDP Table", "/diagnostics/ndp", "TASK-003.2"),
+                    ("conntrack", "Conntrack", "/diagnostics/conntrack", "FR-03"),
                     (
                         "nexthops",
                         "Nexthops",
@@ -197,7 +204,9 @@ impl NavigationCatalog {
                             | "/diagnostics/arp"
                             | "/diagnostics/ndp"
                             | "/diagnostics/nexthops" => "network.routing",
+                            "/diagnostics/conntrack" => "network.conntrack",
                             "/firewall/rules" => "firewall.rules.viewer",
+                            "/firewall/discovery" => "firewall.discovery",
                             _ => "page.not_implemented",
                         }
                         .to_owned(),
@@ -281,6 +290,13 @@ impl NavigationCatalog {
                 note: "Управление firewall не реализовано и не включено.".to_owned(),
             },
             Capability {
+                id: "firewall.discovery".to_owned(),
+                label: "Read-only native nftables discovery".to_owned(),
+                state: CapabilityState::Implemented,
+                module: Some("firewall".to_owned()),
+                note: "Явно включаемый NETLINK_NETFILTER dump. Синтаксис правил в этой версии показывается как opaque; чтение не меняет активный ruleset.".to_owned(),
+            },
+            Capability {
                 id: "network.interfaces".to_owned(),
                 label: "Read-only обнаружение интерфейсов".to_owned(),
                 state: CapabilityState::Implemented,
@@ -293,6 +309,13 @@ impl NavigationCatalog {
                 state: CapabilityState::Implemented,
                 module: Some("routing".to_owned()),
                 note: "Только dump RTM_GETROUTE/GETRULE/GETNEIGH/GETNEXTHOP. Источник отключён по умолчанию; режим DEMO содержит синтетические данные.".to_owned(),
+            },
+            Capability {
+                id: "network.conntrack".to_owned(),
+                label: "Read-only connection tracking inventory".to_owned(),
+                state: CapabilityState::Implemented,
+                module: Some("conntrack".to_owned()),
+                note: "Локальный GET dump IPv4/IPv6 доступен только при явном включении; изменения и probes не регистрируются.".to_owned(),
             },
         ];
 

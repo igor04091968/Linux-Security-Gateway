@@ -29,8 +29,8 @@ if ! rg -q 'RouteNetlinkMessage::GetLink\(' crates/lsg-agent/src/raw_route.rs ||
     exit 1
 fi
 
-if rg -n 'netlink-packet-netfilter|NETLINK_NETFILTER|nftables-rs|rustables|nftnl' crates/lsg-agent/Cargo.toml crates/lsg-agent/src; then
-    echo "В interface discovery найдена зависимость или операция Netfilter" >&2
+if rg -n 'netlink-packet-netfilter|NETLINK_NETFILTER|nftables-rs|rustables|nftnl' crates/lsg-agent/src/discovery.rs crates/lsg-agent/src/raw_route.rs crates/lsg-agent/src/routing.rs; then
+    echo "В interface/routing discovery найдена зависимость или операция Netfilter" >&2
     exit 1
 fi
 
@@ -39,4 +39,15 @@ if cargo tree --locked -p lsg-agent --edges normal | rg -n '(^| )rtnetlink v|(^|
     exit 1
 fi
 
-echo "Проверка границ: agent отправляет только allowlisted NETLINK_ROUTE RTM_GET* dumps; API/WASM не имеют Netlink доступа."
+if ! rg -q 'InventoryDump::Tables|InventoryDump::Chains|InventoryDump::Rules|InventoryDump::Sets|InventoryDump::Objects|InventoryDump::Flowtables' crates/lsg-agent/src/nftables.rs; then
+    echo "Netfilter read-only collector потерял фиксированный GET allowlist" >&2
+    exit 1
+fi
+
+if ! rg -q 'build_conntrack_request' crates/lsg-agent/src/conntrack.rs ||
+   ! rg -q 'NLM_F_REQUEST \| NLM_F_DUMP' crates/lsg-netfilter/src/lib.rs; then
+    echo "Conntrack/Netfilter dump builder должен оставаться фиксированным read-only dump" >&2
+    exit 1
+fi
+
+echo "Проверка границ: API/WASM не имеют Netlink доступа; agent collectors используют фиксированные GET dumps без операций записи."

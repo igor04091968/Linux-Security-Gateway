@@ -24,6 +24,14 @@
 
 На 2026-12-20 локальный gate TASK-003.2: **PASS**. Полный `scripts/ci.sh`, 84 Rust-теста, strict Clippy, Release/WASM, browser и HTTPS regression пройдены; 10/10 runtime cycles совпали с независимой проверкой. Это решение не изменяет A00 и не закрывает production/runtime критерии ниже.
 
+## Release Program 1.0 · FR-02 native nftables discovery
+
+Локальная read-only реализация обязана использовать прямой `NETLINK_NETFILTER`, shared raw-first transport, явный список GET dump operations, typed IPC, server-side authorization, ограниченные raw snapshots и API pagination. Любая ошибка framing/decode/sequence/DONE должна исключать ложный Complete; неподдержанные структуры отмечаются opaque. Ни `NEW*`, ни `DEL*`, ни применение через CLI не входят в discovery.
+
+Состояние на 2026-12-20: collector, IPC v5, отключённый по умолчанию API и UI включены в work-in-progress. **FR-02 acceptance остаётся PARTIAL**, потому что полный expression/NAT/counter/map/flowtable semantics и независимый native oracle ещё не подтверждены. Задокументированные ограничения: [FIREWALL_DISCOVERY.md](FIREWALL_DISCOVERY.md). Это добавление не меняет исторические gate TASK-000 и TASK-003.1.
+
+Состояние FR-03 на 2026-12-20: добавлен bounded IPv4/IPv6 `CT_GET` read-only collector с tuples, NAT association, conntrack status/TCP state, timeout, mark, zone, API RBAC/audit/pagination и UI. Gate остаётся **PARTIAL**: нет доказательства непривилегированного runtime чтения на целевом ядре, независимого native oracle, полной compatibility/negative/failure-injection матрицы и полного browser CI. См. [CONNTRACK_DISCOVERY.md](CONNTRACK_DISCOVERY.md).
+
 ## Будущие проверки продукта
 
 Матрица ОС должна содержать точный релиз Debian/Ubuntu, архитектуру, ядро, systemd, версии модулей и конфигурации конфликтующих менеджеров. Базовый стенд содержит установку с обычным пользователем, отдельную локальную консоль и ранее рабочий admin path. Для сетевых тестов нужны два WAN, LAN, management network, VLAN trunk, v4-only, v6-only и dual-stack клиенты. Трафик проверяется независимым наблюдателем с обеих сторон. Условия и пределы записываются для каждого запуска; отсутствующий результат не считается успехом.

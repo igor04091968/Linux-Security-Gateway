@@ -5,11 +5,15 @@
 //! invalidates the whole datagram; it is never converted into an empty ruleset.
 
 use netlink_packet_core::ParseableParametrized;
+use netlink_packet_core::{
+    NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage, NetlinkPayload,
+};
 use netlink_packet_netfilter::{
-    NetfilterMessage, NetfilterMessageInner,
+    NetfilterHeader, NetfilterMessage, NetfilterMessageInner, NetfilterProtoFamily,
     nftables::{
-        Bitwise, Cmp, ExpressionAttribute, Expressions, Immediate, ListAttribute, Lookup, Meta,
-        NfTablesMessage, Payload, RuleAttribute, RuleMessage,
+        Bitwise, ChainMessage, Cmp, ExpressionAttribute, Expressions, Immediate, ListAttribute,
+        Lookup, Meta, NfTablesMessage, Payload, RuleAttribute, RuleMessage, SetElementList,
+        SetElementMessage, SetMessage, TableMessage,
     },
 };
 
@@ -17,6 +21,125 @@ const NLMSG_HEADER_LEN: usize = 16;
 const NFGEN_HEADER_LEN: usize = 4;
 const NFNL_SUBSYS_NFTABLES: u8 = 10;
 const NLM_F_DUMP_INTR: u16 = 0x10;
+const NLM_F_MULTIPART: u16 = 0x2;
+const NLMSG_ERROR: u16 = 2;
+const NLMSG_DONE: u16 = 3;
+const NLMSG_OVERRUN: u16 = 4;
+
+/// Fixed nftables inventory operations. No caller-controlled netlink type or
+/// payload is accepted by this builder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InventoryDump {
+    Tables,
+    Chains,
+    Rules,
+    Sets,
+    Objects,
+    Flowtables,
+}
+
+/// Closed list of read-only Netfilter dump decoders supported by the crate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DumpSubsystem {
+    Conntrack,
+    Nftables,
+}
+
+impl DumpSubsystem {
+    const fn number(self) -> u8 {
+        match self {
+            Self::Conntrack => 1,
+            Self::Nftables => NFNL_SUBSYS_NFTABLES,
+        }
+    }
+}
+
+impl InventoryDump {
+    /// Linux NFT_MSG_GET* operation number. This value is composed only from
+    /// the closed enum above, so this API cannot emit NEW/DEL operations.
+    pub const fn operation(self) -> u8 {
+        match self {
+            Self::Tables => 1,
+            Self::Chains => 4,
+            Self::Rules => 7,
+            Self::Sets => 10,
+            Self::Objects => 19,
+            Self::Flowtables => 23,
+        }
+    }
+}
+
+/// Emit a single allowlisted read-only nftables dump request.
+pub fn build_inventory_request(dump: InventoryDump, sequence: u32) -> Vec<u8> {
+    let inner = match dump {
+        InventoryDump::Tables => NfTablesMessage::GetTable(TableMessage { attributes: vec![] }),
+        InventoryDump::Chains => NfTablesMessage::GetChain(ChainMessage { attributes: vec![] }),
+        InventoryDump::Rules => NfTablesMessage::GetRule(RuleMessage { attributes: vec![] }),
+        InventoryDump::Sets => NfTablesMessage::GetSet(SetMessage { attributes: vec![] }),
+        InventoryDump::Objects => NfTablesMessage::GetObject(vec![]),
+        InventoryDump::Flowtables => NfTablesMessage::GetFlowTable(vec![]),
+    };
+    serialize_inventory_request(inner, sequence)
+}
+
+/// Build the fixed GETSETELEM operation scoped to one kernel-discovered set.
+/// Names are accepted only from already decoded kernel responses.
+pub fn build_set_elements_request(
+    sequence: u32,
+    table: &str,
+    set: &str,
+) -> Result<Vec<u8>, &'static str> {
+    if !safe_nft_name(table) || !safe_nft_name(set) {
+        return Err("invalid_kernel_set_name");
+    }
+    Ok(serialize_inventory_request(
+        NfTablesMessage::GetSetElement(SetElementMessage {
+            attributes: vec![
+                SetElementList::Table(table.to_owned()),
+                SetElementList::Set(set.to_owned()),
+            ],
+        }),
+        sequence,
+    ))
+}
+
+/// Build only the fixed conntrack inventory GET dump. No tuple selector or
+/// caller-controlled Netlink type is accepted.
+pub fn build_conntrack_request(family: NetfilterProtoFamily, sequence: u32) -> Vec<u8> {
+    let payload = NetfilterMessage::new(
+        NetfilterHeader::new(family, 0, 0),
+        netlink_packet_netfilter::conntrack::ConntrackMessage::Get(vec![]),
+    );
+    let mut message = NetlinkMessage::new(NetlinkHeader::default(), NetlinkPayload::from(payload));
+    message.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
+    message.header.sequence_number = sequence;
+    message.finalize();
+    let mut bytes = vec![0; message.buffer_len()];
+    message.serialize(&mut bytes);
+    bytes
+}
+
+fn safe_nft_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && !name
+            .bytes()
+            .any(|byte| byte == 0 || byte.is_ascii_control())
+}
+
+fn serialize_inventory_request(inner: NfTablesMessage, sequence: u32) -> Vec<u8> {
+    let payload = NetfilterMessage::new(
+        NetfilterHeader::new(NetfilterProtoFamily::Unspec, 0, 0),
+        inner,
+    );
+    let mut message = NetlinkMessage::new(NetlinkHeader::default(), NetlinkPayload::from(payload));
+    message.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
+    message.header.sequence_number = sequence;
+    message.finalize();
+    let mut bytes = vec![0; message.buffer_len()];
+    message.serialize(&mut bytes);
+    bytes
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WireHeader {
@@ -134,9 +257,178 @@ impl std::fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
+#[derive(Clone, Debug)]
+pub struct DumpDatagram {
+    /// Exact received bytes, including message alignment and padding.
+    pub original_datagram: Vec<u8>,
+    /// Exact byte ranges for each framed message in original order.
+    pub frame_ranges: Vec<(usize, usize)>,
+    /// Typed projection of nftables data messages. Control messages remain in
+    /// `original_datagram` and `frame_ranges` rather than being normalized.
+    pub messages: Vec<DecodedMessage>,
+    /// True only when this datagram contains a valid final NLMSG_DONE.
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DumpDecodeError {
+    EmptyDatagram,
+    TruncatedHeader { offset: usize },
+    InvalidLength { offset: usize, length: usize },
+    TruncatedMessage { offset: usize, length: usize },
+    TruncatedPadding { offset: usize },
+    SequenceMismatch { offset: usize },
+    Interrupted,
+    KernelError(i32),
+    Overrun,
+    InvalidControlMessage { offset: usize },
+    DataMessageNotMultipart { offset: usize },
+    Data(DecodeError),
+    MessageAfterDone { offset: usize },
+}
+
+impl std::fmt::Display for DumpDecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyDatagram => write!(f, "empty Netfilter datagram"),
+            Self::TruncatedHeader { offset } => write!(f, "truncated Netlink header at {offset}"),
+            Self::InvalidLength { offset, length } => {
+                write!(f, "invalid Netlink message length {length} at {offset}")
+            }
+            Self::TruncatedMessage { offset, length } => {
+                write!(
+                    f,
+                    "truncated Netlink message of length {length} at {offset}"
+                )
+            }
+            Self::TruncatedPadding { offset } => write!(f, "truncated Netlink padding at {offset}"),
+            Self::SequenceMismatch { offset } => write!(f, "Netlink sequence mismatch at {offset}"),
+            Self::Interrupted => write!(f, "Netlink dump was interrupted"),
+            Self::KernelError(code) => write!(f, "kernel rejected Netlink request ({code})"),
+            Self::Overrun => write!(f, "Netlink receive queue overrun"),
+            Self::InvalidControlMessage { offset } => {
+                write!(f, "invalid Netlink control message at {offset}")
+            }
+            Self::DataMessageNotMultipart { offset } => {
+                write!(f, "non-multipart data message at {offset}")
+            }
+            Self::Data(error) => write!(f, "invalid nftables data message: {error}"),
+            Self::MessageAfterDone { offset } => write!(f, "message after NLMSG_DONE at {offset}"),
+        }
+    }
+}
+
+impl std::error::Error for DumpDecodeError {}
+
+/// Frames one received Netfilter dump datagram before typed decoding.
+/// Sequence, multipart, terminal status and framing errors are surfaced;
+/// callers must continue receiving until `done` is true.
+pub fn decode_dump_datagram(
+    bytes: &[u8],
+    expected_sequence: u32,
+) -> Result<DumpDatagram, DumpDecodeError> {
+    decode_dump_datagram_for(bytes, expected_sequence, DumpSubsystem::Nftables)
+}
+
+/// Frames one datagram for the closed list of supported Netfilter dump
+/// families, preserving exact input bytes and rejecting wrong subsystems.
+pub fn decode_dump_datagram_for(
+    bytes: &[u8],
+    expected_sequence: u32,
+    subsystem: DumpSubsystem,
+) -> Result<DumpDatagram, DumpDecodeError> {
+    if bytes.is_empty() {
+        return Err(DumpDecodeError::EmptyDatagram);
+    }
+    let mut offset = 0usize;
+    let mut ranges = Vec::new();
+    let mut messages = Vec::new();
+    let mut done = false;
+    while offset < bytes.len() {
+        if done {
+            return Err(DumpDecodeError::MessageAfterDone { offset });
+        }
+        let remaining = bytes.len() - offset;
+        if remaining < NLMSG_HEADER_LEN {
+            return Err(DumpDecodeError::TruncatedHeader { offset });
+        }
+        let length = u32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+        let message_type = u16::from_ne_bytes(bytes[offset + 4..offset + 6].try_into().unwrap());
+        let flags = u16::from_ne_bytes(bytes[offset + 6..offset + 8].try_into().unwrap());
+        let sequence = u32::from_ne_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
+        if length < NLMSG_HEADER_LEN {
+            return Err(DumpDecodeError::InvalidLength { offset, length });
+        }
+        if length > remaining {
+            return Err(DumpDecodeError::TruncatedMessage { offset, length });
+        }
+        if sequence != expected_sequence {
+            return Err(DumpDecodeError::SequenceMismatch { offset });
+        }
+        if flags & NLM_F_DUMP_INTR != 0 {
+            return Err(DumpDecodeError::Interrupted);
+        }
+        let aligned = length
+            .checked_add(3)
+            .ok_or(DumpDecodeError::InvalidLength { offset, length })?
+            & !3;
+        let frame_length = if aligned <= remaining {
+            aligned
+        } else if length == remaining {
+            length
+        } else {
+            return Err(DumpDecodeError::TruncatedPadding { offset });
+        };
+        ranges.push((offset, frame_length));
+        let payload = &bytes[offset + NLMSG_HEADER_LEN..offset + length];
+        match message_type {
+            NLMSG_ERROR => {
+                if payload.len() < 4 {
+                    return Err(DumpDecodeError::InvalidControlMessage { offset });
+                }
+                let code = i32::from_ne_bytes(payload[..4].try_into().unwrap());
+                if code != 0 {
+                    return Err(DumpDecodeError::KernelError(code));
+                }
+            }
+            NLMSG_DONE => {
+                if payload.len() < 4 {
+                    return Err(DumpDecodeError::InvalidControlMessage { offset });
+                }
+                let status = i32::from_ne_bytes(payload[..4].try_into().unwrap());
+                if status != 0 {
+                    return Err(DumpDecodeError::KernelError(status));
+                }
+                done = true;
+            }
+            NLMSG_OVERRUN => return Err(DumpDecodeError::Overrun),
+            _ => {
+                if flags & NLM_F_MULTIPART == 0 {
+                    return Err(DumpDecodeError::DataMessageNotMultipart { offset });
+                }
+                let decoded =
+                    decode_datagram_for(&bytes[offset..offset + length], subsystem.number())
+                        .map_err(DumpDecodeError::Data)?;
+                messages.extend(decoded.messages);
+            }
+        }
+        offset += frame_length;
+    }
+    Ok(DumpDatagram {
+        original_datagram: bytes.to_vec(),
+        frame_ranges: ranges,
+        messages,
+        done,
+    })
+}
+
 /// Decodes one or more concatenated nftables Netlink messages from test bytes.
 /// The function is deliberately strict and does not connect to NETLINK_NETFILTER.
 pub fn decode_datagram(bytes: &[u8]) -> Result<Snapshot, DecodeError> {
+    decode_datagram_for(bytes, NFNL_SUBSYS_NFTABLES)
+}
+
+fn decode_datagram_for(bytes: &[u8], expected_subsystem: u8) -> Result<Snapshot, DecodeError> {
     if bytes.is_empty() {
         return Err(DecodeError::EmptyInput);
     }
@@ -185,7 +477,7 @@ pub fn decode_datagram(bytes: &[u8]) -> Result<Snapshot, DecodeError> {
                 .expect("fixed header slice"),
         );
         let subsystem = (message_type >> 8) as u8;
-        if subsystem != NFNL_SUBSYS_NFTABLES {
+        if subsystem != expected_subsystem {
             return Err(DecodeError::WrongSubsystem { offset, subsystem });
         }
 
@@ -369,6 +661,23 @@ mod tests {
     const UNKNOWN_ATTRIBUTE: &[u8] = include_bytes!("../fixtures/unknown_attribute.bin");
     const TRUNCATED: &[u8] = include_bytes!("../fixtures/truncated_message.bin");
 
+    fn done_message(sequence: u32, status: i32) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(20);
+        bytes.extend_from_slice(&20_u32.to_ne_bytes());
+        bytes.extend_from_slice(&NLMSG_DONE.to_ne_bytes());
+        bytes.extend_from_slice(&0_u16.to_ne_bytes());
+        bytes.extend_from_slice(&sequence.to_ne_bytes());
+        bytes.extend_from_slice(&0_u32.to_ne_bytes());
+        bytes.extend_from_slice(&status.to_ne_bytes());
+        bytes
+    }
+
+    fn prepare_multipart(mut frame: Vec<u8>, sequence: u32) -> Vec<u8> {
+        frame[6..8].copy_from_slice(&NLM_F_MULTIPART.to_ne_bytes());
+        frame[8..12].copy_from_slice(&sequence.to_ne_bytes());
+        frame
+    }
+
     #[test]
     fn known_rule_retains_raw_bytes_order_and_wide_handle() {
         let snapshot = decode_datagram(KNOWN).unwrap();
@@ -438,5 +747,121 @@ mod tests {
     #[test]
     fn empty_input_is_not_reported_as_an_empty_configuration() {
         assert_eq!(decode_datagram(&[]).unwrap_err(), DecodeError::EmptyInput);
+    }
+
+    #[test]
+    fn inventory_requests_are_strictly_read_only_dumps() {
+        let allowed: [(InventoryDump, u8); 6] = [
+            (InventoryDump::Tables, 1),
+            (InventoryDump::Chains, 4),
+            (InventoryDump::Rules, 7),
+            (InventoryDump::Sets, 10),
+            (InventoryDump::Objects, 19),
+            (InventoryDump::Flowtables, 23),
+        ];
+        for (dump, operation) in allowed {
+            let bytes = build_inventory_request(dump, 17);
+            let length = u32::from_ne_bytes(bytes[0..4].try_into().unwrap()) as usize;
+            let message_type = u16::from_ne_bytes(bytes[4..6].try_into().unwrap());
+            let flags = u16::from_ne_bytes(bytes[6..8].try_into().unwrap());
+            let sequence = u32::from_ne_bytes(bytes[8..12].try_into().unwrap());
+            assert_eq!(length, bytes.len());
+            assert_eq!(message_type, u16::from(operation) | (10_u16 << 8));
+            assert_eq!(flags, NLM_F_REQUEST | NLM_F_DUMP);
+            assert_eq!(sequence, 17);
+            assert_eq!(bytes[16], 0, "inventory family is fixed to NFPROTO_UNSPEC");
+        }
+        let set_elements = build_set_elements_request(18, "filter", "allowed").unwrap();
+        assert_eq!(
+            u16::from_ne_bytes(set_elements[4..6].try_into().unwrap()),
+            13 | (10_u16 << 8)
+        );
+        assert_eq!(
+            u16::from_ne_bytes(set_elements[6..8].try_into().unwrap()),
+            NLM_F_REQUEST | NLM_F_DUMP
+        );
+        assert!(build_set_elements_request(18, "bad\nname", "allowed").is_err());
+    }
+
+    #[test]
+    fn conntrack_request_is_fixed_get_dump_for_selected_family() {
+        let request = build_conntrack_request(NetfilterProtoFamily::IPv6, 0x1020_3040);
+        assert_eq!(
+            u16::from_ne_bytes(request[4..6].try_into().unwrap()),
+            (1 << 8) | 1
+        );
+        assert_eq!(
+            u16::from_ne_bytes(request[6..8].try_into().unwrap()),
+            NLM_F_REQUEST | NLM_F_DUMP
+        );
+        assert_eq!(
+            u32::from_ne_bytes(request[8..12].try_into().unwrap()),
+            0x1020_3040
+        );
+        assert_eq!(request[16], u8::from(NetfilterProtoFamily::IPv6));
+    }
+
+    #[test]
+    fn conntrack_dump_accepts_empty_completed_dump_but_rejects_wrong_subsystem() {
+        let done = done_message(77, 0);
+        let decoded = decode_dump_datagram_for(&done, 77, DumpSubsystem::Conntrack).unwrap();
+        assert!(decoded.done);
+        assert!(decoded.messages.is_empty());
+
+        let error = decode_dump_datagram_for(
+            &prepare_multipart(KNOWN.to_vec(), 77),
+            77,
+            DumpSubsystem::Conntrack,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            DumpDecodeError::Data(DecodeError::WrongSubsystem { subsystem: 10, .. })
+        ));
+    }
+
+    #[test]
+    fn dump_decoder_requires_valid_done_and_preserves_full_datagram() {
+        let data = prepare_multipart(KNOWN.to_vec(), 41);
+        let mut bytes = data.clone();
+        bytes.extend_from_slice(&done_message(41, 0));
+        let decoded = decode_dump_datagram(&bytes, 41).unwrap();
+        assert!(decoded.done);
+        assert_eq!(decoded.original_datagram, bytes);
+        assert_eq!(decoded.frame_ranges.len(), 2);
+        assert_eq!(decoded.messages.len(), 1);
+        assert_eq!(decoded.messages[0].original_frame, data);
+
+        let without_done = decode_dump_datagram(&data, 41).unwrap();
+        assert!(!without_done.done);
+        assert_eq!(without_done.messages.len(), 1);
+    }
+
+    #[test]
+    fn dump_decoder_rejects_errors_interrupts_sequence_and_bad_framing() {
+        let data = prepare_multipart(KNOWN.to_vec(), 41);
+        assert_eq!(
+            decode_dump_datagram(&data, 42).unwrap_err(),
+            DumpDecodeError::SequenceMismatch { offset: 0 }
+        );
+        let mut interrupted = data.clone();
+        interrupted[6..8].copy_from_slice(&(NLM_F_MULTIPART | NLM_F_DUMP_INTR).to_ne_bytes());
+        assert_eq!(
+            decode_dump_datagram(&interrupted, 41).unwrap_err(),
+            DumpDecodeError::Interrupted
+        );
+        assert_eq!(
+            decode_dump_datagram(&done_message(41, -1), 41).unwrap_err(),
+            DumpDecodeError::KernelError(-1)
+        );
+        let mut overrun = vec![0_u8; 16];
+        overrun[0..4].copy_from_slice(&16_u32.to_ne_bytes());
+        overrun[4..6].copy_from_slice(&NLMSG_OVERRUN.to_ne_bytes());
+        overrun[8..12].copy_from_slice(&41_u32.to_ne_bytes());
+        assert_eq!(
+            decode_dump_datagram(&overrun, 41).unwrap_err(),
+            DumpDecodeError::Overrun
+        );
+        assert!(decode_dump_datagram(&data[..data.len() - 1], 41).is_err());
     }
 }

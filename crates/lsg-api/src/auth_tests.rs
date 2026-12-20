@@ -48,11 +48,19 @@ async fn fixture_with_discovery(
             agent_uid: unsafe { libc::geteuid() },
             local_discovery_enabled,
             local_routing_enabled: false,
+            local_netfilter_enabled: false,
+            local_conntrack_enabled: false,
         },
         security: security.clone(),
         routing_cache: Arc::default(),
         routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         routing_last_refresh: Arc::default(),
+        firewall_cache: Arc::default(),
+        firewall_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        firewall_last_refresh: Arc::default(),
+        conntrack_cache: Arc::default(),
+        conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        conntrack_last_refresh: Arc::default(),
     };
     (
         app(
@@ -226,6 +234,47 @@ async fn routing_api_is_session_protected_and_source_stays_disabled_by_default()
     let body = json(response).await;
     assert_eq!(body["code"], "source_disabled");
     assert_eq!(body["state"], "disabled");
+}
+
+#[tokio::test]
+async fn firewall_discovery_requires_auth_and_fails_closed_when_source_is_disabled() {
+    let (router, _, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
+    let unauthenticated = send(
+        &router,
+        Method::GET,
+        "/api/v1/firewall/discovery",
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let invalid_limit = send(
+        &router,
+        Method::GET,
+        "/api/v1/firewall/discovery?limit=101",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(invalid_limit.status(), StatusCode::BAD_REQUEST);
+
+    let disabled = send(
+        &router,
+        Method::GET,
+        "/api/v1/firewall/discovery?offset=0&limit=50",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(disabled.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json(disabled).await["code"], "netfilter_discovery_disabled");
 }
 
 #[tokio::test]
@@ -423,6 +472,74 @@ async fn demo_rules_remain_read_only_and_preserve_wide_handles() {
 }
 
 #[tokio::test]
+async fn conntrack_is_authenticated_disabled_by_default_and_demo_is_synthetic() {
+    let (normal, _, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
+    assert_eq!(
+        send(
+            &normal,
+            Method::GET,
+            "/api/v1/network/conntrack",
+            None,
+            None,
+            None,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let disabled = json(
+        send(
+            &normal,
+            Method::GET,
+            "/api/v1/network/conntrack",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(disabled["code"], "conntrack_discovery_disabled");
+
+    let (demo, _, demo_grant) = fixture(RunMode::Demo, Role::ReadOnly).await;
+    let page = json(
+        send(
+            &demo,
+            Method::GET,
+            "/api/v1/network/conntrack?offset=0&limit=1&protocol=tcp",
+            Some(&demo_grant.token),
+            None,
+            None,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page["source"], "demo_synthetic");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["original"]["source"], "192.0.2.10");
+    assert_eq!(page["items"][0]["tcp_state"], "established");
+    assert!(page.get("raw_datagrams").is_none());
+
+    assert_eq!(
+        send(
+            &demo,
+            Method::GET,
+            "/api/v1/network/conntrack?limit=1000",
+            Some(&demo_grant.token),
+            None,
+            None,
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
     let security = SecurityStore::connect("sqlite::memory:").await.unwrap();
     security
@@ -439,11 +556,19 @@ async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
             agent_uid: unsafe { libc::geteuid() },
             local_discovery_enabled: false,
             local_routing_enabled: false,
+            local_netfilter_enabled: false,
+            local_conntrack_enabled: false,
         },
         security,
         routing_cache: Arc::default(),
         routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         routing_last_refresh: Arc::default(),
+        firewall_cache: Arc::default(),
+        firewall_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        firewall_last_refresh: Arc::default(),
+        conntrack_cache: Arc::default(),
+        conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        conntrack_last_refresh: Arc::default(),
     };
     let router = app(state, PathBuf::from("missing"));
     let body = serde_json::json!({"username":"owner", "password":TEST_PASSWORD});
@@ -887,11 +1012,19 @@ async fn ipc_api_uses_typed_protocol_and_checks_agent_peer_uid() {
             agent_uid: unsafe { libc::geteuid() },
             local_discovery_enabled: false,
             local_routing_enabled: false,
+            local_netfilter_enabled: false,
+            local_conntrack_enabled: false,
         },
         security,
         routing_cache: Arc::default(),
         routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         routing_last_refresh: Arc::default(),
+        firewall_cache: Arc::default(),
+        firewall_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        firewall_last_refresh: Arc::default(),
+        conntrack_cache: Arc::default(),
+        conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        conntrack_last_refresh: Arc::default(),
     };
     let router = app(state, PathBuf::from("missing"));
     let result = send(

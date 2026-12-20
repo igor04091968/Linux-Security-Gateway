@@ -2,10 +2,11 @@ use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
 use leptos::{ev, prelude::*, task::spawn_local};
 use lsg_core::{
-    AgentNetworkResponse, CapabilityState, DiscoverySource, DiscoveryState, HealthReport,
-    InterfaceKind, InterfaceState, NavigationCatalog, NetworkApiError, NetworkInterface,
-    ReadinessReport, RoutingDiagnostics, RoutingSubsystemStatus, RuleDataState, RuleRecord,
-    RulesResponse, RunMode, VersionReport,
+    AgentNetworkResponse, CapabilityState, ConntrackPage, DiscoverySource, DiscoveryState,
+    FirewallDataState, FirewallRecord, FirewallSubsystemStatus, HealthReport, InterfaceKind,
+    InterfaceState, NavigationCatalog, NetworkApiError, NetworkInterface, ReadinessReport,
+    RoutingDiagnostics, RoutingSubsystemStatus, RuleDataState, RuleRecord, RulesResponse, RunMode,
+    VersionReport,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::JsCast;
@@ -489,6 +490,8 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
             {if has_page_permission(&path, &auth.permissions) {
                 match path.as_str() {
                 "/firewall/rules" => view! { <RulesPage/> }.into_any(),
+                "/firewall/discovery" => view! { <FirewallDiscoveryPage/> }.into_any(),
+                "/diagnostics/conntrack" => view! { <ConntrackDiagnosticsPage/> }.into_any(),
                 "/diagnostics/routes" => view! { <RoutingPage collection="routes" title="Routes"/> }.into_any(),
                 "/diagnostics/routing-tables" => view! { <RoutingPage collection="tables" title="Routing Tables"/> }.into_any(),
                 "/diagnostics/policy-routing" => view! { <RoutingPage collection="policy-rules" title="Policy Routing"/> }.into_any(),
@@ -520,6 +523,7 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
 fn has_page_permission(path: &str, permissions: &[String]) -> bool {
     let required = match path {
         "/system/user-manager" => Some("users.view"),
+        "/firewall/discovery" => Some("diagnostics.view"),
         "/interfaces/assignments"
         | "/interfaces/vlans"
         | "/interfaces/bridges"
@@ -531,6 +535,7 @@ fn has_page_permission(path: &str, permissions: &[String]) -> bool {
         | "/diagnostics/arp"
         | "/diagnostics/ndp"
         | "/diagnostics/nexthops" => Some("diagnostics.view"),
+        "/diagnostics/conntrack" => Some("diagnostics.view"),
         "/system/groups" => Some("roles.view"),
         "/status/authentication-logs" => Some("auth_logs.view"),
         "/status/audit-logs" => Some("audit.view"),
@@ -552,6 +557,8 @@ fn AccessDeniedPage() -> impl IntoView {
 fn route_breadcrumb(path: &str) -> String {
     match path {
         "/firewall/rules" => "Firewall / Rules".to_owned(),
+        "/firewall/discovery" => "Firewall / Read-only Discovery".to_owned(),
+        "/diagnostics/conntrack" => "Diagnostics / Conntrack".to_owned(),
         "/system/user-manager" => "System / User Manager".to_owned(),
         "/system/groups" => "System / Groups / Roles".to_owned(),
         "/system/sessions" => "System / Sessions".to_owned(),
@@ -1237,6 +1244,7 @@ fn Dashboard(catalog: RwSignal<Option<NavigationCatalog>>) -> impl IntoView {
             <section class="panel">
                 <h2>"Быстрый переход"</h2>
                 <a class="button" href="/firewall/rules">"Firewall → Rules"</a>
+                <a class="button secondary" href="/firewall/discovery">"Firewall → Read-only Discovery"</a>
                 <p class="muted">"В обычном режиме страница явно сообщает, что источник данных отключён."</p>
             </section>
         </div>
@@ -1416,6 +1424,308 @@ fn RulesPage() -> impl IntoView {
                 </section>
             </div>
         </Show>
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct FirewallPageView {
+    snapshot_id: String,
+    captured_at: String,
+    source: String,
+    state: FirewallDataState,
+    raw_capture_complete: bool,
+    record_count: usize,
+    limit: usize,
+    statuses: Vec<FirewallSubsystemStatus>,
+    records: Vec<FirewallRecord>,
+}
+
+async fn get_firewall_page(path: &str) -> Result<FirewallPageView, String> {
+    let response = Request::get(path)
+        .send()
+        .await
+        .map_err(|_| "Не удалось связаться с API Netfilter".to_owned())?;
+    if !response.ok() {
+        let status = response.status();
+        if let Ok(problem) = response.json::<serde_json::Value>().await {
+            let code = problem
+                .get("code")
+                .and_then(|value| value.as_str())
+                .unwrap_or("api_error");
+            let message = problem
+                .get("message")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Источник данных недоступен");
+            return Err(format!("{message} [{code}, HTTP {status}]"));
+        }
+        return Err(format!("API Netfilter вернул HTTP {status}"));
+    }
+    response
+        .json()
+        .await
+        .map_err(|_| "API вернул некорректный снимок Netfilter".to_owned())
+}
+
+fn url_encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push_str(&format!("{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+#[component]
+fn FirewallDiscoveryPage() -> impl IntoView {
+    let data = RwSignal::new(None::<FirewallPageView>);
+    let loading = RwSignal::new(true);
+    let error = RwSignal::new(None::<String>);
+    let query = RwSignal::new(String::new());
+    let kind = RwSignal::new(String::new());
+    let offset = RwSignal::new(0usize);
+    let load = move |refresh: bool| {
+        loading.set(true);
+        error.set(None);
+        let offset_value = offset.get_untracked();
+        let query_value = url_encode(&query.get_untracked());
+        let kind_value = url_encode(&kind.get_untracked());
+        let path = format!(
+            "/api/v1/firewall/discovery?offset={offset_value}&limit=50&q={query_value}&kind={kind_value}&refresh={refresh}"
+        );
+        spawn_local(async move {
+            match get_firewall_page(&path).await {
+                Ok(value) => data.set(Some(value)),
+                Err(problem) => error.set(Some(problem)),
+            }
+            loading.set(false);
+        });
+    };
+    load(false);
+
+    let page_count = move || {
+        data.get()
+            .map(|value| value.record_count.div_ceil(value.limit).max(1))
+            .unwrap_or(1)
+    };
+    let page_number = move || offset.get() / 50 + 1;
+    let state_label = move || match data.get().map(|value| value.state) {
+        Some(FirewallDataState::Complete) => "Снимок полный".to_owned(),
+        Some(FirewallDataState::Partial) => "Снимок частичный".to_owned(),
+        Some(FirewallDataState::Unavailable) => "Источник недоступен".to_owned(),
+        Some(FirewallDataState::Unsupported) => "Ядро не поддерживает запрос".to_owned(),
+        Some(FirewallDataState::PermissionDenied) => "Чтение запрещено средой".to_owned(),
+        Some(FirewallDataState::Timeout) => "Истекло время ожидания".to_owned(),
+        Some(FirewallDataState::Disabled) | None => "Источник отключён".to_owned(),
+    };
+
+    view! {
+        <div class="page-heading">
+            <div><p class="eyebrow">"FIREWALL · NETLINK"</p><h1>"Read-only Discovery"</h1></div>
+            <span class="page-status">"READ ONLY"</span>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Разделы Firewall">
+            <a class="tab" role="tab" href="/firewall/rules">"Rules"</a>
+            <a class="tab active" role="tab" aria-selected="true" href="/firewall/discovery">"Native Discovery"</a>
+        </div>
+        <section class="panel rules-panel">
+            <div class="section-heading">
+                <div><h2>"Снимок активного nftables ruleset"</h2>
+                    <p class="muted">"Только локальное чтение ядра. Любые изменения и автоматическое переключение источника отсутствуют."</p></div>
+                <button class="button secondary" disabled=move || loading.get() on:click=move |_| load(true)>
+                    "Обновить"
+                </button>
+            </div>
+            <div class="notice info" role="status"><strong>"READ ONLY"</strong><span>"Источник: локальный kernel discovery · raw frames остаются только в ограниченной памяти агента."</span></div>
+            <Show when=move || loading.get()><div class="notice info" role="status">"Загрузка снимка…"</div></Show>
+            <Show when=move || error.get().is_some()>
+                <div class="notice error" role="alert"><strong>"Источник Netfilter недоступен"</strong>
+                    <span>{move || error.get().unwrap_or_default()}</span>
+                    <p>"Включите LSG_LOCAL_NETFILTER_DISCOVERY=1 и capability агента. Ошибка не заменяется DEMO-данными."</p>
+                    <button class="button secondary" on:click=move |_| load(true)>"Повторить"</button>
+                </div>
+            </Show>
+            <Show when=move || data.get().is_some()>
+                <div class="routing-meta">
+                    <span>{move || state_label()}</span>
+                    <span>{move || data.get().map(|value| format!("{} записей", value.record_count)).unwrap_or_default()}</span>
+                    <span>{move || data.get().map(|value| format!("Получено {} · {}", value.captured_at, value.source)).unwrap_or_default()}</span>
+                    <span>{move || data.get().map(|value| format!("Snapshot {} · raw capture {}", value.snapshot_id, if value.raw_capture_complete { "complete" } else { "partial" })).unwrap_or_default()}</span>
+                </div>
+                <div class="discovery-statuses" aria-label="Состояние подсистем">
+                {move || data.get().map(|snapshot| {
+                    snapshot.statuses.into_iter().map(|status| {
+                        let label = format!("{}: {:?}, {} записей{}", status.subsystem, status.state, status.record_count, status.error_code.map(|value| format!(" · {value}")).unwrap_or_default());
+                        view! { <span class="capability-state unavailable">{label}</span> }
+                    }).collect_view()
+                })}
+                </div>
+                <div class="filters">
+                    <label for="nft-search">"Поиск"</label>
+                    <input id="nft-search" type="search" autocomplete="off" maxlength="128" placeholder="Таблица, цепочка, имя, handle…"
+                        prop:value=move || query.get()
+                        on:change=move |event| { query.set(event_target_value(&event)); offset.set(0); load(false); } />
+                    <label for="nft-kind">"Тип объекта"</label>
+                    <select id="nft-kind" prop:value=move || kind.get()
+                        on:change=move |event| { kind.set(event_target_value(&event)); offset.set(0); load(false); }>
+                        <option value="">"Все типы"</option><option value="table">"Tables"</option>
+                        <option value="chain">"Chains"</option><option value="rule">"Rules"</option>
+                        <option value="set_or_map">"Sets"</option><option value="map">"Maps"</option>
+                        <option value="set_element">"Set elements"</option><option value="stateful_object">"Stateful objects / counters"</option>
+                        <option value="flowtable">"Flowtables"</option>
+                    </select>
+                </div>
+                <Show when=move || data.get().is_some_and(|value| value.records.is_empty())>
+                    <div class="notice info" role="status">"В этом снимке нет записей, соответствующих фильтру."</div>
+                </Show>
+                <Show when=move || data.get().is_some_and(|value| !value.records.is_empty())>
+                    <div class="table-wrap" tabindex="0" aria-label="Таблица объектов firewall; прокрутка внутри области"><table class="routing-table">
+                        <thead><tr><th>"Тип"</th><th>"Family / Table / Chain"</th><th>"Имя / handle"</th><th>"Expressions"</th><th>"Attributes"</th><th>"Projection"</th></tr></thead>
+                        <tbody>{move || data.get().map(|value| value.records.into_iter().map(|record| {
+                            let location = format!("{} / {}", record.table.clone().unwrap_or_else(|| "—".into()), record.chain.clone().unwrap_or_else(|| "—".into()));
+                            let identity = format!("{} / {}", record.name.clone().unwrap_or_else(|| "—".into()), record.handle.clone().unwrap_or_else(|| "—".into()));
+                            let expressions = if record.expressions.is_empty() { "—".to_owned() } else { record.expressions.join(", ") };
+                            let attrs = record.attribute_kinds.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+                            let projection = if record.opaque { "OPAQUE" } else { "typed" };
+                            view! { <tr><td>{record.kind}</td><td>{record.family}<br/>{location}</td><td>{identity}</td><td>{expressions}</td><td class="monospace">{attrs}</td><td><span class="capability-state unavailable">{projection}</span></td></tr> }
+                        }).collect_view())}</tbody>
+                    </table></div>
+                </Show>
+                <div class="pagination" aria-label="Страницы снимка Netfilter">
+                    <button class="button secondary" disabled=move || offset.get() == 0 on:click=move |_| { offset.update(|value| *value = value.saturating_sub(50)); load(false); }>
+                        "Предыдущая"
+                    </button>
+                    <span aria-live="polite">{move || format!("Страница {} из {}", page_number(), page_count())}</span>
+                    <button class="button secondary" disabled={move || offset.get().saturating_add(50) >= data.get().map(|value| value.record_count).unwrap_or_default()} on:click=move |_| { offset.update(|value| *value += 50); load(false); }>
+                        "Следующая"
+                    </button>
+                </div>
+            </Show>
+        </section>
+    }
+}
+
+async fn get_conntrack_page(path: &str) -> Result<ConntrackPage, String> {
+    get_json(path).await
+}
+
+fn tuple_label(tuple: Option<&lsg_core::ConntrackTuple>) -> String {
+    let Some(tuple) = tuple else {
+        return "—".into();
+    };
+    let source = tuple.source.as_deref().unwrap_or("?");
+    let destination = tuple.destination.as_deref().unwrap_or("?");
+    match (tuple.source_port, tuple.destination_port) {
+        (Some(source_port), Some(destination_port)) => {
+            format!("{source}:{source_port} → {destination}:{destination_port}")
+        }
+        _ => format!("{source} → {destination}"),
+    }
+}
+
+#[component]
+fn ConntrackDiagnosticsPage() -> impl IntoView {
+    let data = RwSignal::new(None::<ConntrackPage>);
+    let loading = RwSignal::new(true);
+    let error = RwSignal::new(None::<String>);
+    let query = RwSignal::new(String::new());
+    let protocol = RwSignal::new(String::new());
+    let state = RwSignal::new(String::new());
+    let refresh = move |explicit: bool| {
+        loading.set(true);
+        error.set(None);
+        let path = format!(
+            "/api/v1/network/conntrack?offset=0&limit=100&q={}&protocol={}&state={}&refresh={explicit}",
+            url_encode(&query.get_untracked()),
+            url_encode(&protocol.get_untracked()),
+            url_encode(&state.get_untracked()),
+        );
+        spawn_local(async move {
+            match get_conntrack_page(&path).await {
+                Ok(value) => data.set(Some(value)),
+                Err(problem) => error.set(Some(problem)),
+            }
+            loading.set(false);
+        });
+    };
+    refresh(false);
+    let completeness = move || match data.get().map(|page| page.state) {
+        Some(lsg_core::RoutingDataState::Complete) => "COMPLETE".to_owned(),
+        Some(lsg_core::RoutingDataState::Partial) => "PARTIAL".to_owned(),
+        Some(lsg_core::RoutingDataState::PermissionDenied) => "PERMISSION DENIED".to_owned(),
+        Some(lsg_core::RoutingDataState::Unsupported) => "UNSUPPORTED".to_owned(),
+        Some(lsg_core::RoutingDataState::Timeout) => "TIMEOUT".to_owned(),
+        Some(lsg_core::RoutingDataState::Unavailable) => "UNAVAILABLE".to_owned(),
+        Some(lsg_core::RoutingDataState::Disabled) | None => "DISABLED".to_owned(),
+        Some(lsg_core::RoutingDataState::Stale) => "STALE".to_owned(),
+    };
+    view! {
+        <section class="panel rules-panel">
+            <div class="page-heading">
+                <div><p class="eyebrow">"DIAGNOSTICS · CONNECTION TRACKING"</p><h1>"Conntrack"</h1></div>
+                <span class="page-status">"READ ONLY"</span>
+            </div>
+            <div class="section-heading">
+                <div><h2>"Таблица соединений"</h2><p class="muted">"Пассивный IPv4/IPv6 dump ядра. Probe и изменение состояний не выполняются."</p></div>
+                <button class="button secondary" disabled=move || loading.get() on:click=move |_| refresh(true)>"Обновить"</button>
+            </div>
+            <div class="notice info" role="status"><strong>"READ ONLY"</strong><span>"Raw данные остаются внутри агента; фильтры ограничены локальным снимком."</span></div>
+            <Show when=move || loading.get()><div class="notice info" role="status">"Загрузка snapshot…"</div></Show>
+            <Show when=move || error.get().is_some()>
+                <div class="notice error" role="alert"><strong>"Conntrack недоступен"</strong><span>{move || error.get().unwrap_or_default()}</span>
+                    <p>"Источник выключен по умолчанию. Включение требует явного локального запуска API и агента; DEMO fallback не выполняется."</p>
+                    <button class="button secondary" on:click=move |_| refresh(true)>"Повторить"</button>
+                </div>
+            </Show>
+            <Show when=move || data.get().is_some()>
+                <div class="routing-meta">
+                    <span>{move || completeness()}</span>
+                    <span>{move || data.get().map(|page| format!("{} записей", page.total)).unwrap_or_default()}</span>
+                    <span>{move || data.get().map(|page| format!("{} · {}", page.captured_at_utc, page.source)).unwrap_or_default()}</span>
+                    <span>{move || data.get().map(|page| page.snapshot_id).unwrap_or_default()}</span>
+                </div>
+                <div class="filters">
+                    <label for="ct-search">"Адрес"</label>
+                    <input id="ct-search" type="search" maxlength="128" autocomplete="off" prop:value=move || query.get()
+                        on:change=move |event| { query.set(event_target_value(&event)); refresh(false); } />
+                    <label for="ct-protocol">"Протокол"</label>
+                    <select id="ct-protocol" prop:value=move || protocol.get() on:change=move |event| { protocol.set(event_target_value(&event)); refresh(false); }>
+                        <option value="">"Все"</option><option value="tcp">"TCP"</option><option value="udp">"UDP"</option><option value="icmp">"ICMP"</option><option value="icmpv6">"ICMPv6"</option>
+                    </select>
+                    <label for="ct-state">"TCP state"</label>
+                    <select id="ct-state" prop:value=move || state.get() on:change=move |event| { state.set(event_target_value(&event)); refresh(false); }>
+                        <option value="">"Все"</option><option value="established">"ESTABLISHED"</option><option value="syn_sent">"SYN_SENT"</option><option value="time_wait">"TIME_WAIT"</option><option value="close_wait">"CLOSE_WAIT"</option>
+                    </select>
+                </div>
+                {move || data.get().map(|page| page.status.into_iter().map(|status| {
+                    let label = format!("{}: {:?}, {} записей{}", status.family, status.state, status.record_count, status.error_code.map(|code| format!(" · {code}")).unwrap_or_default());
+                    view! { <span class="capability-state unavailable">{label}</span> }
+                }).collect_view())}
+                <Show when=move || data.get().is_some_and(|page| page.items.is_empty())>
+                    <div class="notice info" role="status">"В выбранном снимке нет соединений, соответствующих фильтру."</div>
+                </Show>
+                <Show when=move || data.get().is_some_and(|page| !page.items.is_empty())>
+                    <div class="table-wrap" tabindex="0" aria-label="Таблица соединений; прокрутка внутри области"><table class="routing-table">
+                        <thead><tr><th>"Family / Protocol"</th><th>"Original tuple"</th><th>"Reply / NAT tuple"</th><th>"State / Flags"</th><th>"Timeout / Mark / Zone"</th><th>"Attributes"</th></tr></thead>
+                        <tbody>{move || data.get().map(|page| page.items.into_iter().map(|record| {
+                            let original = tuple_label(record.original.as_ref());
+                            let reply = tuple_label(record.reply.as_ref());
+                            let protocol = record.original.as_ref().and_then(|tuple| tuple.protocol.clone()).unwrap_or_else(|| "unknown".into());
+                            let state = record.tcp_state.unwrap_or_else(|| "—".into());
+                            let flags = if record.status_flags.is_empty() { "—".into() } else { record.status_flags.join(", ") };
+                            let timeout = record.timeout_seconds.map(|value| format!("{value}s")).unwrap_or_else(|| "—".into());
+                            let mark = record.mark.map(|value| format!("0x{value:x}")).unwrap_or_else(|| "—".into());
+                            let zone = record.zone.map(|value| value.to_string()).unwrap_or_else(|| "—".into());
+                            let opaque = if record.opaque_attributes.is_empty() { "typed".into() } else { format!("OPAQUE · {}", record.opaque_attributes.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")) };
+                            view! { <tr><td>{format!("{} / {}", record.family, protocol)}</td><td class="monospace">{original}</td><td class="monospace">{reply}</td><td>{state}<br/><small>{flags}</small></td><td>{format!("{timeout} / {mark} / {zone}")}</td><td>{opaque}</td></tr> }
+                        }).collect_view())}</tbody>
+                    </table></div>
+                </Show>
+            </Show>
+        </section>
     }
 }
 

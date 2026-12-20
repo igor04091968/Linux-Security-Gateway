@@ -1,6 +1,6 @@
 # Linux Security Gateway
 
-Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и allowlist dump запросов `NETLINK_ROUTE` в текущем network namespace. Изменяющих сетевых операций нет.
+Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и allowlist dump запросов `NETLINK_ROUTE` и `NETLINK_NETFILTER` в текущем network namespace. Изменяющих сетевых операций нет.
 
 ## Запуск
 
@@ -39,7 +39,8 @@ RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.local/state}/lsg"
 install -d -m 700 "$RUNTIME_DIR"
 cargo +1.95.0 run --locked -p lsg-agent -- \
   --listen "$RUNTIME_DIR/agent.sock" \
-  --readonly-interface-discovery --readonly-routing-discovery
+  --readonly-interface-discovery --readonly-routing-discovery \
+  --readonly-netfilter-discovery --readonly-conntrack-discovery
 ```
 
 Во втором терминале включите источник в API:
@@ -47,11 +48,13 @@ cargo +1.95.0 run --locked -p lsg-agent -- \
 ```sh
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.local/state}/lsg"
 LSG_LOCAL_DISCOVERY=1 LSG_LOCAL_ROUTING_DISCOVERY=1 \
+LSG_LOCAL_NETFILTER_DISCOVERY=1 \
+LSG_LOCAL_CONNTRACK_DISCOVERY=1 \
 LSG_IPC_SOCKET="$RUNTIME_DIR/agent.sock" \
   ./scripts/run-local.sh
 ```
 
-Оба процесса работают под текущим непривилегированным пользователем. Остановка — `Ctrl-C` в каждом терминале. Без агента или явного флага данные не выдаются; ошибка не включает DEMO. Локальный runtime не следует использовать для производственного прокси.
+Оба процесса работают под текущим непривилегированным пользователем. Netfilter-чтение дополнительно выполняет только `GETTABLE`, `GETCHAIN`, `GETRULE`, `GETSET`, scoped `GETSETELEM`, `GETOBJ` и `GETFLOWTABLE`. Остановка — `Ctrl-C` в каждом терминале. Без агента или явного флага данные не выдаются; ошибка не включает DEMO. Локальный runtime не следует использовать для производственного прокси.
 
 Для локального HTTPS создайте тестовую пару для `localhost`:
 
@@ -115,6 +118,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 | `GET /api/v1/network/interfaces`, `/interfaces/{ifindex}`, `/addresses`, `/statistics` | сессия + `network.interfaces.view` | Read-only `NETLINK_ROUTE`; выключен по умолчанию, без WAN/LAN auto-assignment |
 | `GET /api/v1/network/routing/routes`, `/tables`, `/policy-rules`, `/neighbours`, `/nexthops` | сессия + `diagnostics.view` | Read-only IPv4/IPv6 routes, RPDB, ARP/NDP, nexthop; выключен по умолчанию; `offset`, `limit`, `q`, `family`, для routes также `table`, `interface`, `gateway`, `protocol`, `route_type`; `refresh=true` ограничен по частоте |
 | `GET /api/v1/network/routing/routes/{order}` | сессия + `diagnostics.view` | Typed детали route по порядку внутри снимка |
+| `GET /api/v1/firewall/discovery` | сессия + `diagnostics.view` | Постраничный read-only nftables inventory; `offset`, `limit`, `q`, `kind`, `refresh`; источник отключён по умолчанию |
 | неизвестный `/api/v1/*` | — | JSON 404 |
 
 Подробности сессий изложены в [AUTHENTICATION_FLOW.md](AUTHENTICATION_FLOW.md); формат локального IPC — в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).
@@ -127,14 +131,14 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 - `lsg-web` — Leptos CSR/WASM WebConfigurator.
 - `lsg-agent` — непривилегированный UDS агент; discovery требует отдельного флага запуска, агент не запускается автоматически.
 - `lsg-ipc` — типизированный versioned IPC протокол.
-- `lsg-netfilter` — offline-разбор только синтетических байтовых fixtures.
+- `lsg-netfilter` — строгий nftables framing/decoder, фиксированные GET dump builders и synthetic fixtures.
 - `lsgctl` — версия, локальная начальная настройка и тестовая TLS-пара.
 
 Локальная HTTP-разработка привязывается к loopback и выбирает свободный порт. Frontend и API используют один origin, CSP запрещает inline script и разрешает только требуемый WASM `wasm-unsafe-eval`. Внешние CDN и CORS не используются.
 
 ## Ограничения
 
-Управление Netlink, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd, production deployment и reverse proxy не реализованы. Read-only discovery выполняется в TASK-003.1 только в локальном namespace разработки; это не подтверждает готовность шлюза к эксплуатации.
+Конфигурационный engine, управление Netlink, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd, production deployment и reverse proxy не реализованы. Native nftables projection пока частичная и помечает неподдержанные поля/expressions как OPAQUE; она не является полным интерпретатором ruleset.
 
 ## Архитектурные материалы
 
@@ -151,3 +155,5 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 - [Read-only routing discovery](ROUTING_DISCOVERY.md)
 - [ADR-015 TASK-003.2](ARCHITECTURE_DECISION_RECORDS.md#adr-015--read-only-routing-и-neighbour-discovery-task-0032)
 - [Отчёт TASK-003.2](TASK-003.2_IMPLEMENTATION_REPORT.md)
+- [Read-only nftables discovery](FIREWALL_DISCOVERY.md)
+- [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)

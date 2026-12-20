@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 6;
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const IPC_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -31,6 +31,8 @@ pub enum AgentCommand {
     ListInterfaceAddresses { ifindex: u32 },
     GetInterfaceStatistics { ifindex: u32 },
     GetRoutingSnapshot,
+    GetFirewallSnapshot,
+    GetConntrackSnapshot,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -70,6 +72,16 @@ pub enum AgentResult {
         component: String,
         version: String,
         payload: Box<lsg_core::AgentRoutingResponse>,
+    },
+    Firewall {
+        component: String,
+        version: String,
+        payload: Box<lsg_core::AgentFirewallResponse>,
+    },
+    Conntrack {
+        component: String,
+        version: String,
+        payload: Box<lsg_core::ConntrackSnapshot>,
     },
 }
 

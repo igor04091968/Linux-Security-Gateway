@@ -116,3 +116,23 @@ Routing tables, routes, RPDB, neighbours и nexthops поступают отде
 Сбор ограничен по времени, размеру, частоте и числу одновременных запросов. Нет сетевых write operations, активных ARP/NDP probes, CLI fallback, произвольного Netlink proxy, multicast listeners, Apply, rollback или ownership transfer. Runtime gate требует десять последовательных локальных циклов и независимую read-only сверку; unit tests её не заменяют.
 
 Локальная реализация прошла этот runtime gate 2026-12-20: 10/10 циклов согласованы с независимым oracle; подтверждены полный dump, отсутствие decode/unresolved ошибок и равенство domain/IPC/API записей. Это ограниченное подтверждение TASK-003.2 для текущего namespace, а не одобрение управления сетью или production deployment. Подробные счётчики и NOT TESTED границы записаны в `TASK-003.2_IMPLEMENTATION_REPORT.md`.
+
+## ADR-016 · Native nftables discovery
+
+**Статус:** принят как read-only прототип; полный FR-02 acceptance не пройден. Дата: 2026-12-20.
+
+Для nftables используется direct `NETLINK_NETFILTER` через общий bounded raw-datagram transport агента. `lsg-netfilter` формирует только закрытый список `GET*` запросов; все `NEW*`, `DEL*`, transaction и arbitrary payload отсутствуют в builder. Tables, chains, rules, sets, set elements, objects и flowtables читаются последовательными dump-запросами. Запрос API не задаёт protocol family, namespace или Netlink type.
+
+Raw datagram capture формируется до typed decode и живёт только в ограниченном in-memory store агента. IPC/API получают безопасную постраничную projection, а не исходные datagrams. Это сохраняет forensic bytes внутри агента, не объявляя повторную сериализацию typed DTO исходным представлением.
+
+Неизвестные/повторяющиеся атрибуты сохраняют type IDs и порядок в projection, исходные значения/порядок/padding — в raw capture. Не полностью интерпретируемые выражения, counters, NAT, userdata, set element values, stateful objects и flowtable semantics обозначаются OPAQUE и дают PARTIAL. Запись невозможна через этот протокол.
+
+До полного FR-02 acceptance необходимы fixtures и typed/opaque coverage для каждого выражения, независимая сверка полного snapshot с kernel-native oracle, runtime тесты на объявленной kernel matrix, проверка неизвестных nested NLA без потери, полная projection references/counters/NAT/flowtables и успешные браузерные проверки. Не заявлять PASS по текущему ограниченному набору.
+
+## ADR-017 · Conntrack discovery shares the bounded Netfilter datagram reader
+
+**Статус:** принято для read-only Release Program increment 0.3.3; фактическая privileged apply архитектура не затрагивается.
+
+IPv4 и IPv6 conntrack запрашиваются двумя последовательными фиксированными `CT_GET` dump запросами по одному `NETLINK_NETFILTER` socket на dump. Запрос собирается из family и sequence внутри агента; API/IPC не передают message type, raw bytes, namespace или tuple filter. Используется существующий raw datagram transport и общий strict multipart/framing decoder с закрытым выбором subsystem. `NLMSG_DONE`, sender, sequence, interrupt, overrun, truncation, parse failure, timeout и byte/record caps проверяются до статуса Complete. Ошибка одной family сохраняет данные другой и даёт явно неполный статус.
+
+Неизвестные CT attributes видны как opaque type IDs без raw values в DTO. Оригинальные и reply tuples остаются связанными в одной записи, сохраняя NAT association. Функция выключена по умолчанию отдельно в агенте и API, является read-only и не отправляет probes. Семантическое содержимое неизвестных атрибутов не интерпретируется. Любая будущая операция записи требует отдельного решения и отдельного gate.

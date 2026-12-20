@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased · LSG Release Program 1.0
+
+- Добавлен ограниченный LOCAL READ-ONLY `NETLINK_NETFILTER` discovery с фиксированными GET dump builders, общим raw datagram transport, typed IPC v6, Axum API и Leptos страницей Firewall Discovery.
+- Исходный datagram сначала попадает в ограниченный TTL in-memory capture агента. Неподдержанные выражения и атрибуты видимы как OPAQUE/PARTIAL; raw bytes не передаются Web API.
+- Добавлен read-only IPv4/IPv6 conntrack путь через тот же raw datagram transport: фиксированные CT_GET dumps, tuples/NAT correlation, TCP state, marks, zones, pagination и Diagnostics UI. Источник отдельно выключен по умолчанию.
+- Полный local `scripts/ci.sh` прошёл; cargo audit оставил только разрешённую пометку `paste 1.0.15` (`RUSTSEC-2024-0436`). Runtime permission/oracle, FR-02 full semantics, FR-04–FR-10 и RC 1.0 ещё не закрыты.
+
+## 0.3.3 · LSG Release Program increment
+
+- Зафиксированы conntrack DTO, typed IPC v6, API RBAC/audit/limits, demo-only synthetic fixture и read-only Leptos Diagnostics page.
+- Conntrack reader не отправляет probes или изменения; permission/unsupported/truncated/interrupted результаты остаются видимыми и не превращаются в пустой полный snapshot.
+- Release gate остаётся PARTIAL из-за отсутствия runtime-подтверждения права чтения, полного nftables scope и завершения FR-04–FR-10.
+
 ## 0.3.2 · TASK-003.2
 
 - Добавлено непривилегированное read-only обнаружение IPv4/IPv6 маршрутов, таблиц, RPDB, ARP/NDP и nexthop objects через `NETLINK_ROUTE`.

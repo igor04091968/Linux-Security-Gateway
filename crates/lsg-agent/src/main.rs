@@ -4,6 +4,8 @@ use std::{
     env,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+    time::Instant,
 };
 
 use lsg_ipc::{
@@ -15,16 +17,27 @@ use tokio::{
     time::{Duration, timeout},
 };
 
+mod conntrack;
 mod discovery;
+mod netlink_transport;
+mod nftables;
 mod raw_route;
 mod routing;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const MIN_NFT_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
+static NFT_REFRESH_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static LAST_NFT_REFRESH: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+const MIN_CONNTRACK_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+static CONNTRACK_REFRESH_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static LAST_CONNTRACK_REFRESH: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 async fn serve(
     path: PathBuf,
     readonly_discovery: bool,
     readonly_routing: bool,
+    readonly_netfilter: bool,
+    readonly_conntrack: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if unsafe { libc::geteuid() } == 0 {
         return Err("lsg-agent не должен запускаться от root".into());
@@ -61,7 +74,15 @@ async fn serve(
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;
                 tokio::spawn(async move {
-                let _ = handle(stream, socket_uid, readonly_discovery, readonly_routing).await;
+                let _ = handle(
+                    stream,
+                    socket_uid,
+                    readonly_discovery,
+                    readonly_routing,
+                    readonly_netfilter,
+                    readonly_conntrack,
+                )
+                .await;
                 });
             }
             _ = tokio::signal::ctrl_c() => break,
@@ -84,6 +105,8 @@ async fn handle(
     socket_uid: u32,
     readonly_discovery: bool,
     readonly_routing: bool,
+    readonly_netfilter: bool,
+    readonly_conntrack: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let peer = stream.peer_cred()?;
     if !authorized_peer(peer.uid(), socket_uid, unsafe { libc::geteuid() }) {
@@ -92,7 +115,14 @@ async fn handle(
     let result = timeout(REQUEST_TIMEOUT, async {
         let frame = lsg_ipc::read_frame(&mut stream).await?;
         let request = lsg_ipc::decode_request(&frame)?;
-        let response = response(request, readonly_discovery, readonly_routing).await;
+        let response = response(
+            request,
+            readonly_discovery,
+            readonly_routing,
+            readonly_netfilter,
+            readonly_conntrack,
+        )
+        .await;
         let encoded = serde_json::to_vec(&response)?;
         if encoded.len() > MAX_FRAME_BYTES {
             return Err::<(), Box<dyn std::error::Error + Send + Sync>>(
@@ -118,6 +148,8 @@ async fn response(
     request: AgentRequest,
     readonly_discovery: bool,
     readonly_routing: bool,
+    readonly_netfilter: bool,
+    readonly_conntrack: bool,
 ) -> AgentResponse {
     let version = env!("CARGO_PKG_VERSION").to_owned();
     let result = if request.protocol_version != PROTOCOL_VERSION {
@@ -131,13 +163,23 @@ async fn response(
             AgentCommand::Capabilities => AgentResult::Ok {
                 component: "lsg-agent".into(),
                 version,
-                capabilities: registered_capabilities(readonly_discovery, readonly_routing),
+                capabilities: registered_capabilities(
+                    readonly_discovery,
+                    readonly_routing,
+                    readonly_netfilter,
+                    readonly_conntrack,
+                ),
                 self_test: "not_requested".into(),
             },
             AgentCommand::SelfTest => AgentResult::Ok {
                 component: "lsg-agent".into(),
                 version,
-                capabilities: registered_capabilities(readonly_discovery, readonly_routing),
+                capabilities: registered_capabilities(
+                    readonly_discovery,
+                    readonly_routing,
+                    readonly_netfilter,
+                    readonly_conntrack,
+                ),
                 self_test: "passed_no_privileged_operations_registered".into(),
             },
             command @ (AgentCommand::ListInterfaces
@@ -172,6 +214,52 @@ async fn response(
                     }
                 }
             }
+            AgentCommand::GetFirewallSnapshot => {
+                if !readonly_netfilter {
+                    AgentResult::Error {
+                        code: "netfilter_discovery_disabled".into(),
+                    }
+                } else if let Ok(_permit) = NFT_REFRESH_GATE.try_acquire() {
+                    if nft_refresh_rate_limited() {
+                        AgentResult::Error {
+                            code: "netfilter_refresh_rate_limited".into(),
+                        }
+                    } else {
+                        AgentResult::Firewall {
+                            component: "lsg-agent".into(),
+                            version,
+                            payload: Box::new(nftables::execute().await),
+                        }
+                    }
+                } else {
+                    AgentResult::Error {
+                        code: "netfilter_refresh_busy".into(),
+                    }
+                }
+            }
+            AgentCommand::GetConntrackSnapshot => {
+                if !readonly_conntrack {
+                    AgentResult::Error {
+                        code: "conntrack_discovery_disabled".into(),
+                    }
+                } else if let Ok(_permit) = CONNTRACK_REFRESH_GATE.try_acquire() {
+                    if conntrack_refresh_rate_limited() {
+                        AgentResult::Error {
+                            code: "conntrack_refresh_rate_limited".into(),
+                        }
+                    } else {
+                        AgentResult::Conntrack {
+                            component: "lsg-agent".into(),
+                            version,
+                            payload: Box::new(conntrack::execute().await),
+                        }
+                    }
+                } else {
+                    AgentResult::Error {
+                        code: "conntrack_refresh_busy".into(),
+                    }
+                }
+            }
         }
     };
     AgentResponse {
@@ -181,7 +269,12 @@ async fn response(
     }
 }
 
-fn registered_capabilities(readonly_discovery: bool, readonly_routing: bool) -> Vec<String> {
+fn registered_capabilities(
+    readonly_discovery: bool,
+    readonly_routing: bool,
+    readonly_netfilter: bool,
+    readonly_conntrack: bool,
+) -> Vec<String> {
     let mut capabilities = vec![
         "ping".into(),
         "version".into(),
@@ -199,7 +292,37 @@ fn registered_capabilities(readonly_discovery: bool, readonly_routing: bool) -> 
     if readonly_routing {
         capabilities.push("get_routing_snapshot".into());
     }
+    if readonly_netfilter {
+        capabilities.push("get_firewall_snapshot".into());
+    }
+    if readonly_conntrack {
+        capabilities.push("get_conntrack_snapshot".into());
+    }
     capabilities
+}
+
+fn nft_refresh_rate_limited() -> bool {
+    let store = LAST_NFT_REFRESH.get_or_init(|| Mutex::new(None));
+    let Ok(mut last) = store.lock() else {
+        return true;
+    };
+    if last.is_some_and(|instant| instant.elapsed() < MIN_NFT_REFRESH_INTERVAL) {
+        return true;
+    }
+    *last = Some(Instant::now());
+    false
+}
+
+fn conntrack_refresh_rate_limited() -> bool {
+    let store = LAST_CONNTRACK_REFRESH.get_or_init(|| Mutex::new(None));
+    let Ok(mut last) = store.lock() else {
+        return true;
+    };
+    if last.is_some_and(|instant| instant.elapsed() < MIN_CONNTRACK_REFRESH_INTERVAL) {
+        return true;
+    }
+    *last = Some(Instant::now());
+    false
 }
 
 fn ok(version: String, self_test: &str) -> AgentResult {
@@ -234,10 +357,19 @@ fn main() {
             let readonly_routing = remaining
                 .iter()
                 .any(|arg| arg == "--readonly-routing-discovery");
+            let readonly_netfilter = remaining
+                .iter()
+                .any(|arg| arg == "--readonly-netfilter-discovery");
+            let readonly_conntrack = remaining
+                .iter()
+                .any(|arg| arg == "--readonly-conntrack-discovery");
             if remaining.iter().any(|arg| {
                 !matches!(
                     arg.as_str(),
-                    "--readonly-interface-discovery" | "--readonly-routing-discovery"
+                    "--readonly-interface-discovery"
+                        | "--readonly-routing-discovery"
+                        | "--readonly-netfilter-discovery"
+                        | "--readonly-conntrack-discovery"
                 )
             }) || remaining
                 .iter()
@@ -263,6 +395,8 @@ fn main() {
                 Path::new(&path).to_path_buf(),
                 readonly_discovery,
                 readonly_routing,
+                readonly_netfilter,
+                readonly_conntrack,
             )) {
                 eprintln!("lsg-agent: {error}");
                 std::process::exit(1);
@@ -270,7 +404,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "Использование: lsg-agent --version | --self-test | --listen <private-socket-path> [--readonly-interface-discovery] [--readonly-routing-discovery]"
+                "Использование: lsg-agent --version | --self-test | --listen <private-socket-path> [--readonly-interface-discovery] [--readonly-routing-discovery] [--readonly-netfilter-discovery]"
             );
             std::process::exit(2);
         }
@@ -294,8 +428,10 @@ mod tests {
             "list_interface_addresses",
             "get_interface_statistics",
             "get_routing_snapshot",
+            "get_firewall_snapshot",
+            "get_conntrack_snapshot",
         ];
-        assert_eq!(known.len(), 9);
+        assert_eq!(known.len(), 11);
         assert!(
             decode_request(br#"{"protocol_version":1,"request_id":"x","command":"shell"}"#)
                 .is_err()
@@ -304,28 +440,72 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_is_disabled_by_default_and_explicitly_capability_gated() {
-        let disabled = response(request(AgentCommand::ListInterfaces), false, false).await;
+        let disabled = response(
+            request(AgentCommand::ListInterfaces),
+            false,
+            false,
+            false,
+            false,
+        )
+        .await;
         assert!(matches!(
             disabled.result,
             AgentResult::Error { ref code } if code == "discovery_disabled"
         ));
-        let routing_disabled =
-            response(request(AgentCommand::GetRoutingSnapshot), false, false).await;
+        let routing_disabled = response(
+            request(AgentCommand::GetRoutingSnapshot),
+            false,
+            false,
+            false,
+            false,
+        )
+        .await;
         assert!(matches!(
             routing_disabled.result,
             AgentResult::Error { ref code } if code == "routing_discovery_disabled"
         ));
-        let capabilities = response(request(AgentCommand::Capabilities), false, false).await;
+        let capabilities = response(
+            request(AgentCommand::Capabilities),
+            false,
+            false,
+            false,
+            false,
+        )
+        .await;
         assert!(matches!(
             capabilities.result,
             AgentResult::Ok { capabilities, .. }
                 if !capabilities.iter().any(|value| value == "list_interfaces")
         ));
+        let nftables_disabled = response(
+            request(AgentCommand::GetFirewallSnapshot),
+            false,
+            false,
+            false,
+            false,
+        )
+        .await;
+        assert!(matches!(
+            nftables_disabled.result,
+            AgentResult::Error { ref code } if code == "netfilter_discovery_disabled"
+        ));
+        let conntrack_disabled = response(
+            request(AgentCommand::GetConntrackSnapshot),
+            false,
+            false,
+            false,
+            false,
+        )
+        .await;
+        assert!(matches!(
+            conntrack_disabled.result,
+            AgentResult::Error { ref code } if code == "conntrack_discovery_disabled"
+        ));
     }
 
     #[tokio::test]
     async fn self_test_does_not_open_a_netlink_socket() {
-        let response = response(request(AgentCommand::SelfTest), false, false).await;
+        let response = response(request(AgentCommand::SelfTest), false, false, false, false).await;
         assert!(matches!(response.result, AgentResult::Ok { .. }));
     }
 

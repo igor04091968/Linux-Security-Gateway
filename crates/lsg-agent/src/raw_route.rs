@@ -10,12 +10,12 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
-    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
-use bytes::BytesMut;
-use futures_util::{future::poll_fn, ready};
+#[cfg(test)]
+type CapturedDatagrams = (bool, Vec<(Vec<u8>, Vec<(usize, usize)>)>);
+
 use netlink_packet_core::{
     NLM_F_DUMP, NLM_F_DUMP_INTR, NLM_F_MULTIPART, NLM_F_REQUEST, NetlinkBuffer, NetlinkMessage,
     NetlinkPayload,
@@ -24,10 +24,11 @@ use netlink_packet_route::{
     AddressFamily, RouteNetlinkMessage, address::AddressMessage, link::LinkMessage,
     neighbour::NeighbourMessage, route::RouteMessage, rule::RuleMessage,
 };
-use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
-use tokio::{io::unix::AsyncFd, time::timeout};
+use netlink_sys::protocols::NETLINK_ROUTE;
+use tokio::time::timeout;
 
-pub const MAX_DATAGRAM_BYTES: usize = 1024 * 1024;
+use super::netlink_transport::NetlinkTransport;
+
 const MAX_CAPTURE_BYTES_PER_SNAPSHOT: usize = 4 * 1024 * 1024;
 const MAX_CAPTURE_BYTES_TOTAL: usize = 12 * 1024 * 1024;
 const MAX_CAPTURE_SNAPSHOTS: usize = 32;
@@ -357,7 +358,7 @@ impl RawCaptureStore {
     }
 
     #[cfg(test)]
-    fn datagrams(&mut self, id: &str) -> Option<(bool, Vec<(Vec<u8>, Vec<(usize, usize)>)>)> {
+    fn datagrams(&mut self, id: &str) -> Option<CapturedDatagrams> {
         self.prune();
         self.snapshots
             .iter()
@@ -430,86 +431,6 @@ pub fn capture_snapshot_is_lossless(snapshot_id: &str, expected_requests: u64) -
         .snapshot_is_lossless(snapshot_id, expected_requests)
 }
 
-struct RouteSocket(AsyncFd<Socket>);
-
-impl RouteSocket {
-    fn open() -> io::Result<Self> {
-        let mut socket = Socket::new(NETLINK_ROUTE)?;
-        socket.bind_auto()?;
-        socket.set_non_blocking(true)?;
-        // SAFETY: this wrapper owns the socket until AsyncFd drops it and does
-        // not replace or close its descriptor while it is registered.
-        Ok(Self(unsafe { AsyncFd::register(socket)? }))
-    }
-
-    async fn send(&self, bytes: &[u8]) -> io::Result<()> {
-        let kernel = SocketAddr::new(0, 0);
-        let sent = poll_fn(|cx| self.poll_send_to(cx, bytes, &kernel)).await?;
-        if sent != bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "short Netlink send",
-            ));
-        }
-        Ok(())
-    }
-
-    async fn recv_datagram(&self) -> io::Result<(Vec<u8>, SocketAddr)> {
-        poll_fn(|cx| self.poll_recv_full(cx)).await
-    }
-
-    fn poll_send_to(
-        &self,
-        cx: &mut Context<'_>,
-        bytes: &[u8],
-        address: &SocketAddr,
-    ) -> Poll<io::Result<usize>> {
-        loop {
-            let mut guard = ready!(self.0.poll_write_ready(cx))?;
-            match guard.try_io(|inner| inner.get_ref().send_to(bytes, address, 0)) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
-            }
-        }
-    }
-
-    fn poll_recv_full(&self, cx: &mut Context<'_>) -> Poll<io::Result<(Vec<u8>, SocketAddr)>> {
-        loop {
-            let mut guard = ready!(self.0.poll_read_ready(cx))?;
-            match guard.try_io(|inner| recv_bounded(inner.get_ref())) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
-            }
-        }
-    }
-}
-
-fn recv_bounded(socket: &Socket) -> io::Result<(Vec<u8>, SocketAddr)> {
-    let mut probe = BytesMut::new();
-    let (peeked, _) = socket.recv_from(&mut probe, libc::MSG_PEEK | libc::MSG_TRUNC)?;
-    if peeked == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "empty Netlink datagram",
-        ));
-    }
-    if peeked > MAX_DATAGRAM_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Netlink datagram exceeds limit",
-        ));
-    }
-    let mut bytes = vec![0; peeked];
-    let (received, address) = socket.recv_from(&mut &mut bytes[..], 0)?;
-    if received != peeked {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "truncated Netlink datagram",
-        ));
-    }
-    Ok((bytes, address))
-}
-
 pub async fn dump(
     kind: DumpKind,
     capture_id: &str,
@@ -560,11 +481,14 @@ async fn dump_nexthops_once(
     capture_id: &str,
     counters: &mut RouteCounters,
 ) -> Result<Vec<NexthopMessage>, RouteReadError> {
-    let socket = RouteSocket::open().map_err(map_io_error)?;
+    let socket = NetlinkTransport::open(NETLINK_ROUTE).map_err(map_io_error)?;
     let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed).max(1);
     let request_capture_id = format!("{capture_id}-{sequence}");
     let request = make_nexthop_request(sequence);
-    socket.send(&request).await.map_err(map_io_error)?;
+    socket
+        .send_to_kernel(&request)
+        .await
+        .map_err(map_io_error)?;
     counters.requests_sent += 1;
     let mut datagram_index = 0;
     let mut output = Vec::new();
@@ -799,11 +723,14 @@ async fn dump_once(
     capture_id: &str,
     counters: &mut RouteCounters,
 ) -> Result<DumpRecords, RouteReadError> {
-    let socket = RouteSocket::open().map_err(map_io_error)?;
+    let socket = NetlinkTransport::open(NETLINK_ROUTE).map_err(map_io_error)?;
     let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed).max(1);
     let request_capture_id = format!("{capture_id}-{sequence}");
     let request = make_request(kind, sequence);
-    socket.send(&request).await.map_err(map_io_error)?;
+    socket
+        .send_to_kernel(&request)
+        .await
+        .map_err(map_io_error)?;
     counters.requests_sent += 1;
     let mut dump = DumpAccumulator::default();
     let mut datagram_index = 0_usize;

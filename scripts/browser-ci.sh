@@ -131,7 +131,7 @@ if [ -z "$auto_tls_url" ]; then
     exit 1
 fi
 
-target/release/lsg-agent --listen "$TEMP_DIR/agent.sock" --readonly-routing-discovery >"$TEMP_DIR/agent.log" 2>&1 &
+target/release/lsg-agent --listen "$TEMP_DIR/agent.sock" --readonly-routing-discovery --readonly-netfilter-discovery --readonly-conntrack-discovery >"$TEMP_DIR/agent.log" 2>&1 &
 agent_pid=$!
 attempt=0
 while [ ! -S "$TEMP_DIR/agent.sock" ] && [ "$attempt" -lt 50 ]; do
@@ -150,7 +150,7 @@ if ! printf '%s\n' "$TEST_PASSWORD" | env LSG_DATABASE_URL="$ROUTING_DATABASE_UR
 fi
 env -u LSG_DEMO LSG_DEV_PORT=0 LSG_WEB_DIR="$ROOT/crates/lsg-web/dist" \
     LSG_DATABASE_URL="$ROUTING_DATABASE_URL" \
-    LSG_LOCAL_ROUTING_DISCOVERY=1 LSG_IPC_SOCKET="$TEMP_DIR/agent.sock" \
+    LSG_LOCAL_ROUTING_DISCOVERY=1 LSG_LOCAL_NETFILTER_DISCOVERY=1 LSG_LOCAL_CONNTRACK_DISCOVERY=1 LSG_IPC_SOCKET="$TEMP_DIR/agent.sock" \
     target/release/lsg-api >"$TEMP_DIR/routing.log" 2>&1 &
 routing_pid=$!
 attempt=0

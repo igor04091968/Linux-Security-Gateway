@@ -5,21 +5,22 @@ use std::{
     path::PathBuf,
     str::FromStr,
     sync::{Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, State},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use lsg_core::{
-    AgentNetworkResponse, AgentRoutingResponse, Capability, CapabilityState, ChainMetadata,
-    Editability, ExpressionView, HealthReport, NavigationCatalog, NetworkApiError, ReadinessReport,
-    RuleAction, RuleDataState, RuleRecord, RulesResponse, RunMode, VersionReport,
+    AgentFirewallResponse, AgentNetworkResponse, AgentRoutingResponse, Capability, CapabilityState,
+    ChainMetadata, ConntrackPage, ConntrackRecord, ConntrackSnapshot, Editability, ExpressionView,
+    HealthReport, NavigationCatalog, NetworkApiError, ReadinessReport, RuleAction, RuleDataState,
+    RuleRecord, RulesResponse, RunMode, VersionReport,
 };
 use lsg_security::SecurityStore;
 use tokio::net::TcpListener;
@@ -42,6 +43,8 @@ pub(crate) struct ServerConfig {
     agent_uid: u32,
     local_discovery_enabled: bool,
     local_routing_enabled: bool,
+    local_netfilter_enabled: bool,
+    local_conntrack_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -51,6 +54,12 @@ pub(crate) struct AppState {
     routing_cache: Arc<Mutex<Option<(Instant, AgentRoutingResponse)>>>,
     routing_refresh_gate: Arc<tokio::sync::Semaphore>,
     routing_last_refresh: Arc<Mutex<Option<Instant>>>,
+    firewall_cache: Arc<Mutex<Option<(Instant, AgentFirewallResponse)>>>,
+    firewall_refresh_gate: Arc<tokio::sync::Semaphore>,
+    firewall_last_refresh: Arc<Mutex<Option<Instant>>>,
+    conntrack_cache: Arc<Mutex<Option<(Instant, ConntrackSnapshot)>>>,
+    conntrack_refresh_gate: Arc<tokio::sync::Semaphore>,
+    conntrack_last_refresh: Arc<Mutex<Option<Instant>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -127,6 +136,26 @@ fn local_routing_from_env() -> Result<bool, String> {
         Ok("1") => Ok(true),
         Ok(_) | Err(env::VarError::NotUnicode(_)) => {
             Err("LSG_LOCAL_ROUTING_DISCOVERY принимает только 0 или 1".into())
+        }
+    }
+}
+
+fn local_netfilter_from_env() -> Result<bool, String> {
+    match env::var("LSG_LOCAL_NETFILTER_DISCOVERY").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        Ok(_) | Err(env::VarError::NotUnicode(_)) => {
+            Err("LSG_LOCAL_NETFILTER_DISCOVERY принимает только 0 или 1".to_owned())
+        }
+    }
+}
+
+fn local_conntrack_from_env() -> Result<bool, String> {
+    match env::var("LSG_LOCAL_CONNTRACK_DISCOVERY").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        Ok(_) | Err(env::VarError::NotUnicode(_)) => {
+            Err("LSG_LOCAL_CONNTRACK_DISCOVERY принимает только 0 или 1".to_owned())
         }
     }
 }
@@ -217,6 +246,8 @@ fn app(state: AppState, root: PathBuf) -> Router {
     let protected_data = Router::new()
         .route("/capabilities", get(capabilities))
         .route("/firewall/rules", get(firewall_rules))
+        .route("/firewall/discovery", get(firewall_discovery))
+        .route("/network/conntrack", get(conntrack_inventory))
         .route("/agent/{command}", get(agent_command))
         .route("/network/interfaces", get(network_interfaces))
         .route("/network/interfaces/{ifindex}", get(network_interface))
@@ -296,6 +327,8 @@ async fn capabilities(
     let mut result = NavigationCatalog::current(state.config.mode);
     result.data_source = if state.config.mode == RunMode::Demo {
         "synthetic_demo".into()
+    } else if state.config.local_netfilter_enabled {
+        "local_read_only_netlink_netfilter".into()
     } else if state.config.local_discovery_enabled || state.config.local_routing_enabled {
         "local_read_only_netlink_route".into()
     } else {
@@ -336,6 +369,543 @@ async fn firewall_rules(
             chains: vec![], rules: vec![],
         }
     }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirewallQuery {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "firewall_default_limit")]
+    limit: usize,
+    q: Option<String>,
+    kind: Option<String>,
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(serde::Serialize)]
+struct FirewallPage {
+    snapshot_id: String,
+    captured_at: String,
+    source: String,
+    state: lsg_core::FirewallDataState,
+    raw_capture_complete: bool,
+    record_count: usize,
+    offset: usize,
+    limit: usize,
+    statuses: Vec<lsg_core::FirewallSubsystemStatus>,
+    records: Vec<lsg_core::FirewallRecord>,
+}
+
+fn firewall_default_limit() -> usize {
+    50
+}
+
+async fn firewall_discovery(
+    State(state): State<AppState>,
+    Query(query): Query<FirewallQuery>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<FirewallPage>, Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        lsg_security::Permission::DiagnosticsView,
+        "firewall.discovery.read",
+    )
+    .await?;
+    if query.limit == 0 || query.limit > 100 || query.offset > 5000 {
+        return Err(auth::api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_pagination",
+            "offset должен быть не больше 5000, limit должен быть от 1 до 100.",
+        ));
+    }
+    if query.q.as_ref().is_some_and(|value| value.len() > 128)
+        || query.kind.as_ref().is_some_and(|value| value.len() > 32)
+    {
+        return Err(auth::api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_filter",
+            "Фильтр слишком длинный.",
+        ));
+    }
+    if state.config.mode == RunMode::Demo || !state.config.local_netfilter_enabled {
+        let _ = state
+            .security
+            .record_audit(
+                &meta.request_id,
+                Some(&context.principal),
+                &meta.source,
+                "firewall.discovery.read",
+                "nftables_snapshot",
+                "disabled",
+                Some("local_netfilter_source_disabled"),
+            )
+            .await;
+        return Err(auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "netfilter_discovery_disabled",
+            "Локальный read-only источник Netfilter отключён.",
+        ));
+    }
+    let snapshot = firewall_snapshot(&state, &context, &meta, query.refresh).await?;
+    let needle = query.q.unwrap_or_default().to_lowercase();
+    let kind = query.kind.unwrap_or_default().to_lowercase();
+    let mut filtered: Vec<_> = snapshot
+        .records
+        .into_iter()
+        .filter(|record| kind.is_empty() || record.kind == kind)
+        .filter(|record| {
+            if needle.is_empty() {
+                return true;
+            }
+            [
+                record.kind.as_str(),
+                record.family.as_str(),
+                record.table.as_deref().unwrap_or_default(),
+                record.chain.as_deref().unwrap_or_default(),
+                record.name.as_deref().unwrap_or_default(),
+                record.handle.as_deref().unwrap_or_default(),
+            ]
+            .iter()
+            .any(|value| value.to_lowercase().contains(&needle))
+                || record
+                    .expressions
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&needle))
+        })
+        .collect();
+    let record_count = filtered.len();
+    let records = filtered
+        .drain(query.offset.min(record_count)..record_count.min(query.offset + query.limit))
+        .collect();
+    Ok(Json(FirewallPage {
+        snapshot_id: snapshot.snapshot_id,
+        captured_at: snapshot.captured_at,
+        source: snapshot.source,
+        state: snapshot.state,
+        raw_capture_complete: snapshot.raw_capture_complete,
+        record_count,
+        offset: query.offset,
+        limit: query.limit,
+        statuses: snapshot.statuses,
+        records,
+    }))
+}
+
+async fn firewall_snapshot(
+    state: &AppState,
+    context: &auth::AuthContext,
+    meta: &RequestMeta,
+    refresh: bool,
+) -> Result<AgentFirewallResponse, Response> {
+    const CACHE_TTL: Duration = Duration::from_secs(5);
+    const MIN_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
+    if !refresh
+        && let Ok(cache) = state.firewall_cache.lock()
+        && let Some((captured, snapshot)) = cache.as_ref()
+        && captured.elapsed() <= CACHE_TTL
+    {
+        return Ok(snapshot.clone());
+    }
+    let permit = state
+        .firewall_refresh_gate
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            auth::api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "netfilter_refresh_busy",
+                "Обновление снимка Netfilter уже выполняется.",
+            )
+        })?;
+    if let Ok(mut last) = state.firewall_last_refresh.lock() {
+        if last.is_some_and(|instant| instant.elapsed() < MIN_REFRESH_INTERVAL) {
+            return Err(auth::api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "netfilter_refresh_rate_limited",
+                "Слишком частые запросы обновления Netfilter.",
+            ));
+        }
+        *last = Some(Instant::now());
+    }
+    let Some(socket) = state.config.ipc_socket.as_ref() else {
+        return Err(auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable",
+            "Локальный агент не настроен.",
+        ));
+    };
+    let response = lsg_ipc::exchange_as_request(
+        socket,
+        lsg_ipc::request(lsg_ipc::AgentCommand::GetFirewallSnapshot),
+        state.config.agent_uid,
+    )
+    .await
+    .map_err(|_| {
+        auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable",
+            "Локальный агент Netfilter недоступен.",
+        )
+    })?;
+    let snapshot = match response.result {
+        lsg_ipc::AgentResult::Firewall { payload, .. } => *payload,
+        lsg_ipc::AgentResult::Error { code } => {
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    "firewall.discovery.read",
+                    "nftables_snapshot",
+                    "denied",
+                    Some(&code),
+                )
+                .await;
+            return Err(auth::api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "netfilter_discovery_disabled",
+                "Агент не разрешил read-only чтение Netfilter.",
+            ));
+        }
+        _ => {
+            return Err(auth::api_error(
+                StatusCode::BAD_GATEWAY,
+                "agent_response_mismatch",
+                "Агент вернул ответ другого типа.",
+            ));
+        }
+    };
+    if serde_json::to_vec(&snapshot).map_or(true, |body| body.len() > lsg_ipc::MAX_FRAME_BYTES) {
+        return Err(auth::api_error(
+            StatusCode::BAD_GATEWAY,
+            "response_too_large",
+            "Снимок Netfilter превышает ограничение IPC.",
+        ));
+    }
+    if let Ok(mut cache) = state.firewall_cache.lock() {
+        *cache = Some((Instant::now(), snapshot.clone()));
+    }
+    let _ = state
+        .security
+        .record_audit(
+            &meta.request_id,
+            Some(&context.principal),
+            &meta.source,
+            "firewall.discovery.read",
+            "nftables_snapshot",
+            "success",
+            None,
+        )
+        .await;
+    drop(permit);
+    Ok(snapshot)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConntrackQuery {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "conntrack_default_limit")]
+    limit: usize,
+    q: Option<String>,
+    protocol: Option<String>,
+    state: Option<String>,
+    #[serde(default)]
+    refresh: bool,
+}
+
+fn conntrack_default_limit() -> usize {
+    50
+}
+
+async fn conntrack_inventory(
+    State(state): State<AppState>,
+    Query(query): Query<ConntrackQuery>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<ConntrackPage>, Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        lsg_security::Permission::DiagnosticsView,
+        "conntrack.read",
+    )
+    .await?;
+    if query.limit == 0 || query.limit > 100 || query.offset > 500 {
+        return Err(auth::api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_pagination",
+            "offset должен быть не больше 500, limit — от 1 до 100.",
+        ));
+    }
+    if query.q.as_ref().is_some_and(|value| value.len() > 128)
+        || query
+            .protocol
+            .as_ref()
+            .is_some_and(|value| value.len() > 16)
+        || query.state.as_ref().is_some_and(|value| value.len() > 32)
+    {
+        return Err(auth::api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_filter",
+            "Фильтр слишком длинный.",
+        ));
+    }
+    let snapshot = if state.config.mode == RunMode::Demo {
+        demo_conntrack()
+    } else if state.config.local_conntrack_enabled {
+        conntrack_snapshot(&state, &context, &meta, query.refresh).await?
+    } else {
+        let _ = state
+            .security
+            .record_audit(
+                &meta.request_id,
+                Some(&context.principal),
+                &meta.source,
+                "conntrack.read",
+                "conntrack_snapshot",
+                "disabled",
+                Some("local_conntrack_source_disabled"),
+            )
+            .await;
+        return Err(auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "conntrack_discovery_disabled",
+            "Локальный read-only источник conntrack отключён.",
+        ));
+    };
+    let needle = query.q.unwrap_or_default().to_ascii_lowercase();
+    let protocol = query.protocol.unwrap_or_default().to_ascii_lowercase();
+    let tcp_state = query.state.unwrap_or_default().to_ascii_lowercase();
+    let mut items: Vec<ConntrackRecord> = snapshot
+        .records
+        .into_iter()
+        .filter(|record| {
+            let protocol_matches = protocol.is_empty()
+                || record
+                    .original
+                    .as_ref()
+                    .and_then(|tuple| tuple.protocol.as_deref())
+                    .is_some_and(|value| value == protocol);
+            let state_matches = tcp_state.is_empty()
+                || record
+                    .tcp_state
+                    .as_deref()
+                    .is_some_and(|value| value == tcp_state);
+            let query_matches = needle.is_empty()
+                || [
+                    record
+                        .original
+                        .as_ref()
+                        .and_then(|tuple| tuple.source.as_deref())
+                        .unwrap_or_default(),
+                    record
+                        .original
+                        .as_ref()
+                        .and_then(|tuple| tuple.destination.as_deref())
+                        .unwrap_or_default(),
+                    record
+                        .reply
+                        .as_ref()
+                        .and_then(|tuple| tuple.source.as_deref())
+                        .unwrap_or_default(),
+                    record
+                        .reply
+                        .as_ref()
+                        .and_then(|tuple| tuple.destination.as_deref())
+                        .unwrap_or_default(),
+                    record.family.as_str(),
+                    record.tcp_state.as_deref().unwrap_or_default(),
+                ]
+                .iter()
+                .any(|value| value.to_ascii_lowercase().contains(&needle));
+            protocol_matches && state_matches && query_matches
+        })
+        .collect();
+    let total = items.len();
+    let page = items
+        .drain(query.offset.min(total)..total.min(query.offset + query.limit))
+        .collect();
+    Ok(Json(ConntrackPage {
+        snapshot_id: snapshot.snapshot_id,
+        captured_at_utc: snapshot.captured_at_utc,
+        source: snapshot.source,
+        state: snapshot.state,
+        status: snapshot.subsystem_status,
+        total,
+        offset: query.offset,
+        limit: query.limit,
+        items: page,
+    }))
+}
+
+async fn conntrack_snapshot(
+    state: &AppState,
+    context: &auth::AuthContext,
+    meta: &RequestMeta,
+    refresh: bool,
+) -> Result<ConntrackSnapshot, Response> {
+    const CACHE_TTL: Duration = Duration::from_secs(2);
+    const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+    if !refresh
+        && let Ok(cache) = state.conntrack_cache.lock()
+        && let Some((captured, snapshot)) = cache.as_ref()
+        && captured.elapsed() <= CACHE_TTL
+    {
+        return Ok(snapshot.clone());
+    }
+    let permit = state
+        .conntrack_refresh_gate
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            auth::api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "conntrack_refresh_busy",
+                "Обновление conntrack уже выполняется.",
+            )
+        })?;
+    if let Ok(mut last) = state.conntrack_last_refresh.lock() {
+        if last.is_some_and(|instant| instant.elapsed() < MIN_REFRESH_INTERVAL) {
+            return Err(auth::api_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "conntrack_refresh_rate_limited",
+                "Слишком частые запросы обновления conntrack.",
+            ));
+        }
+        *last = Some(Instant::now());
+    }
+    let Some(socket) = state.config.ipc_socket.as_ref() else {
+        return Err(auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable",
+            "Локальный агент не настроен.",
+        ));
+    };
+    let response = lsg_ipc::exchange_as_request(
+        socket,
+        lsg_ipc::request(lsg_ipc::AgentCommand::GetConntrackSnapshot),
+        state.config.agent_uid,
+    )
+    .await
+    .map_err(|_| {
+        auth::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable",
+            "Локальный conntrack-агент недоступен.",
+        )
+    })?;
+    let snapshot = match response.result {
+        lsg_ipc::AgentResult::Conntrack { payload, .. } => *payload,
+        lsg_ipc::AgentResult::Error { code } => {
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    "conntrack.read",
+                    "conntrack_snapshot",
+                    "denied",
+                    Some(&code),
+                )
+                .await;
+            return Err(auth::api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "conntrack_unavailable",
+                "Локальный агент не разрешил чтение conntrack.",
+            ));
+        }
+        _ => {
+            return Err(auth::api_error(
+                StatusCode::BAD_GATEWAY,
+                "agent_response_mismatch",
+                "Агент вернул ответ другого типа.",
+            ));
+        }
+    };
+    if serde_json::to_vec(&snapshot).map_or(true, |body| body.len() > lsg_ipc::MAX_FRAME_BYTES) {
+        return Err(auth::api_error(
+            StatusCode::BAD_GATEWAY,
+            "response_too_large",
+            "Снимок conntrack превышает ограничение IPC.",
+        ));
+    }
+    if let Ok(mut cache) = state.conntrack_cache.lock() {
+        *cache = Some((Instant::now(), snapshot.clone()));
+    }
+    let _ = state
+        .security
+        .record_audit(
+            &meta.request_id,
+            Some(&context.principal),
+            &meta.source,
+            "conntrack.read",
+            "conntrack_snapshot",
+            "success",
+            None,
+        )
+        .await;
+    drop(permit);
+    Ok(snapshot)
+}
+
+fn demo_conntrack() -> ConntrackSnapshot {
+    use lsg_core::{ConntrackSubsystemStatus, ConntrackTuple, RoutingDataState};
+    ConntrackSnapshot {
+        snapshot_id: "demo-conntrack".into(),
+        captured_at_utc: "2026-01-01T00:00:00.000Z".into(),
+        collection_duration_ms: 1,
+        source: "demo_synthetic".into(),
+        state: RoutingDataState::Complete,
+        stale: false,
+        subsystem_status: ["ipv4", "ipv6"]
+            .map(|family| ConntrackSubsystemStatus {
+                family: family.into(),
+                state: RoutingDataState::Complete,
+                record_count: u64::from(family == "ipv4"),
+                duration_ms: 1,
+                error_code: None,
+            })
+            .to_vec(),
+        records: vec![ConntrackRecord {
+            order: 0,
+            family: "ipv4".into(),
+            original: Some(ConntrackTuple {
+                source: Some("192.0.2.10".into()),
+                destination: Some("198.51.100.20".into()),
+                source_port: Some(49152),
+                destination_port: Some(443),
+                protocol: Some("tcp".into()),
+                protocol_number: Some(6),
+            }),
+            reply: Some(ConntrackTuple {
+                source: Some("198.51.100.20".into()),
+                destination: Some("192.0.2.10".into()),
+                source_port: Some(443),
+                destination_port: Some(49152),
+                protocol: Some("tcp".into()),
+                protocol_number: Some(6),
+            }),
+            tcp_state: Some("established".into()),
+            status_bits: Some(10),
+            status_flags: vec!["seen_reply".into(), "confirmed".into()],
+            timeout_seconds: Some(120),
+            mark: None,
+            zone: Some(0),
+            conntrack_id: Some(1001),
+            opaque_attributes: vec![],
+            has_opaque_attributes: false,
+        }],
+    }
 }
 
 async fn agent_command(
@@ -712,6 +1282,20 @@ async fn network_agent_request(
                 StatusCode::BAD_GATEWAY,
                 "agent_response_mismatch",
                 "Агент вернул данные маршрутизации вместо данных интерфейсов.",
+                false,
+                &meta.request_id,
+            )),
+            lsg_ipc::AgentResult::Firewall { .. } => Err(discovery_error_response(
+                StatusCode::BAD_GATEWAY,
+                "agent_response_mismatch",
+                "Агент вернул данные Netfilter вместо данных интерфейсов.",
+                false,
+                &meta.request_id,
+            )),
+            lsg_ipc::AgentResult::Conntrack { .. } => Err(discovery_error_response(
+                StatusCode::BAD_GATEWAY,
+                "agent_response_mismatch",
+                "Агент вернул conntrack вместо данных интерфейсов.",
                 false,
                 &meta.request_id,
             )),
@@ -1276,8 +1860,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let security = SecurityStore::connect(&database_url().map_err(std::io::Error::other)?).await?;
     let local_discovery_enabled = local_discovery_from_env().map_err(std::io::Error::other)?;
     let local_routing_enabled = local_routing_from_env().map_err(std::io::Error::other)?;
+    let local_netfilter_enabled = local_netfilter_from_env().map_err(std::io::Error::other)?;
+    let local_conntrack_enabled = local_conntrack_from_env().map_err(std::io::Error::other)?;
     let ipc_socket = env::var_os("LSG_IPC_SOCKET").map(PathBuf::from);
-    if (local_discovery_enabled || local_routing_enabled) && ipc_socket.is_none() {
+    if (local_discovery_enabled
+        || local_routing_enabled
+        || local_netfilter_enabled
+        || local_conntrack_enabled)
+        && ipc_socket.is_none()
+    {
         return Err(
             "LSG_LOCAL_DISCOVERY=1 требует LSG_IPC_SOCKET; lsg-agent не запускается автоматически"
                 .into(),
@@ -1293,11 +1884,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             agent_uid: configured_agent_uid().map_err(std::io::Error::other)?,
             local_discovery_enabled,
             local_routing_enabled,
+            local_netfilter_enabled,
+            local_conntrack_enabled,
         },
         security,
         routing_cache: Arc::default(),
         routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         routing_last_refresh: Arc::default(),
+        firewall_cache: Arc::default(),
+        firewall_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        firewall_last_refresh: Arc::default(),
+        conntrack_cache: Arc::default(),
+        conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        conntrack_last_refresh: Arc::default(),
     };
     let scheme = if tls.is_some() { "https" } else { "http" };
     tracing::info!(bind = %address, mode = mode.label(), tls = tls.is_some(), web_root = %root.display(), version = env!("CARGO_PKG_VERSION"), "LSG локальный сервер запущен");
