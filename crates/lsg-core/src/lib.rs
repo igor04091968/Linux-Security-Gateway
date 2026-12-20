@@ -25,7 +25,8 @@ pub use conntrack::{
 };
 pub use firewall::{
     AgentFirewallResponse, FirewallDataState, FirewallExpression, FirewallExpressionAttribute,
-    FirewallRecord, FirewallSubsystemStatus,
+    FirewallObjectAttribute, FirewallRecord, FirewallSetElement, FirewallSetVerdictAttribute,
+    FirewallSubsystemStatus,
 };
 pub use health::{HealthReport, ReadinessReport};
 pub use monitoring::{

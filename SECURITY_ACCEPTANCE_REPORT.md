@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.8, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.9, not production acceptance.
 
 ## Verified controls
 
@@ -12,6 +12,7 @@
 - Desired revision history is capped at 1,000 revisions / 256 MiB. SQLite triggers reject revision row mutation/deletion and mutation of committed candidates.
 - Netlink discovery uses fixed read-only dump builders. API and WASM dependency-boundary checks pass.
 - nftables expression projection is bounded per expression and dump; unknown attribute values and raw frames remain local to the agent. IPC/API expose only typed known fields, and unknown semantics retain the OPAQUE/PARTIAL state.
+- The 0.3.9 nftables set/map projection retains ordered, bounded metadata and element fields. Duplicate and truncated data is marked OPAQUE/PARTIAL; key/data bytes are hex, and raw datagrams are never sent through API. Ten local unprivileged runtime reads and the independent oracle returned `PermissionDenied` without privilege escalation.
 - The API rejects root and network administration capability. The agent self-test did not open a Netlink socket or execute privileged operations.
 - DEB and systemd validation ran in a temporary package tree; the package and service units were not installed or started.
 - Browser tests use synthetic data. Application diagnostics do not intentionally expose raw Netlink datagrams or candidate values in audit events.

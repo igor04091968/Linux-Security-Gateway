@@ -2,11 +2,12 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.9: agent stores bounded typed set/map attributes and set elements, including key/data bytes, verdict-map references, flags, timeout and expiration. Unknown, repeated, nested, or truncated values remain visible as OPAQUE/PARTIAL. IPC is protocol v8; API search includes set content and the browser fixture verifies verdict-map rendering.
 - Version 0.3.8: FR-05 добавил неизменяемую локальную цепочку desired revisions, optimistic CAS, идемпотентную фиксацию schema-validated candidate и атомарный audit. Observed host configuration остаётся отдельной `not_adopted` проекцией; фиксация модели не применяет её.
 - Добавлены `GET /api/v1/configuration/desired` и RBAC/CSRF-защищённый `POST /api/v1/configuration/candidates/{id}/commit`. UI показывает разницу host/desired state и позволяет подтвердить только локальную revision после schema validation.
 - Revision/Candidate/Audit хранятся одной SQLite-транзакцией; при отказе аудита фиксация откатывается. Кандидат становится неизменяемым после фиксации, stale base приводит к конфликту. История ограничена 1,000 revision и 256 MiB без удаления старых записей.
 - Добавлена bounded typed-проекция полей nftables expressions `bitwise`, `cmp`, `immediate`, `lookup`, `meta` и `payload`; неизвестные поля остаются opaque без передачи raw values. Rules по-прежнему OPAQUE, пока связанная register/action семантика не реализована полностью.
-- IPC поднят до v7 для структурированных expression attributes. Явно включён Tokio `sync`, требующийся используемым агентом Semaphore при изолированной сборке.
+- IPC поднят до v7 в версии 0.3.7 для структурированных expression attributes. В версии 0.3.9 протокол v8 включает сетевые поля set/map projection.
 - Повторный полный CI прошёл на версии 0.3.7: 126 Rust-тестов, strict Clippy, release/WASM, package checks, Playwright/HTTPS; синтетический expression UI проверен на desktop/mobile. Release gate программы остаётся PARTIAL.
 - Добавлен ограниченный LOCAL READ-ONLY `NETLINK_NETFILTER` discovery с фиксированными GET dump builders, общим raw datagram transport, typed IPC, Axum API и Leptos страницей Firewall Discovery.
 - Исходный datagram сначала попадает в ограниченный TTL in-memory capture агента. Неподдержанные выражения и атрибуты видимы как OPAQUE/PARTIAL; raw bytes не передаются Web API.

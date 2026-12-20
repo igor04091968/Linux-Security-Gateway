@@ -1924,7 +1924,22 @@ fn FirewallDiscoveryPage() -> impl IntoView {
                                     format!("{}({}){}", expression.name, attributes, if expression.decoded { "" } else { " [OPAQUE]" })
                                 }).collect::<Vec<_>>().join(", ")
                             };
-                            let attrs = record.attribute_kinds.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+                            let mut attrs = record.attributes.iter().map(|attribute| {
+                                format!("{}={}{}", attribute.field, attribute.value.as_deref().unwrap_or("opaque"), if attribute.recognized { "" } else { " [OPAQUE]" })
+                            }).collect::<Vec<_>>();
+                            if attrs.is_empty() {
+                                attrs.extend(record.attribute_kinds.iter().map(u16::to_string));
+                            }
+                            let elements = record.set_elements.iter().map(|element| {
+                                let data = element.verdict_code.as_ref().map(|code| {
+                                    format!("verdict={code} chain={} id={}", element.verdict_chain.as_deref().unwrap_or("—"), element.verdict_chain_id.as_deref().unwrap_or("—"))
+                                }).or_else(|| element.data_hex.clone()).unwrap_or_else(|| "—".into());
+                                format!("#{} key={} data={} timeout={}ms expires={}ms flags={}{}", element.source_order, element.key_hex.as_deref().unwrap_or("—"), data, element.timeout_ms.as_deref().unwrap_or("—"), element.expiration_ms.as_deref().unwrap_or("—"), element.flags.map(|flags| format!("0x{flags:08x}")).unwrap_or_else(|| "—".into()), if element.opaque { " [OPAQUE]" } else { "" })
+                            }).collect::<Vec<_>>();
+                            if !elements.is_empty() {
+                                attrs.push(format!("elements: {}", elements.join("; ")));
+                            }
+                            let attrs = attrs.join("; ");
                             let projection = if record.opaque { "OPAQUE" } else { "typed" };
                             view! { <tr><td>{record.kind}</td><td>{record.family}<br/>{location}</td><td>{identity}</td><td>{expressions}</td><td class="monospace">{attrs}</td><td><span class="capability-state unavailable">{projection}</span></td></tr> }
                         }).collect_view())}</tbody>

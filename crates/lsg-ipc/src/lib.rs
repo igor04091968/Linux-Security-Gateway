@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const IPC_TIMEOUT: Duration = Duration::from_secs(15);
 

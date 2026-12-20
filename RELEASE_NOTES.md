@@ -1,4 +1,18 @@
-# LSG 0.3.8 — local release-program increment
+# LSG 0.3.9 — local release-program increment
+
+## Included in 0.3.9
+
+- IPC protocol v8 carries bounded typed nftables set/map metadata and ordered set elements, including key/data hex, verdict-map references, flags, timeout and expiration.
+- API search and the Leptos firewall discovery page expose the new fields. Unknown, duplicate, nested, oversized and truncated values stay marked OPAQUE/PARTIAL; raw datagrams remain in the agent's bounded local capture.
+- No Netlink write operation or new receive path was added.
+
+## Verification
+
+`scripts/ci.sh` passed with 135 Rust tests, strict Rust/WASM Clippy, release/WASM builds, package validation, Playwright and HTTPS regression. Ten local unprivileged nftables runtime cycles and the independent native oracle returned `PermissionDenied`; live firewall discovery therefore remains PARTIAL. `cargo audit` found no known vulnerable dependency and retained one allowed warning for unmaintained `paste 1.0.15` (`RUSTSEC-2024-0436`). Synthetic set/map screenshots passed visual review at desktop and mobile sizes.
+
+Release status remains PARTIAL. This is not RC 1.0, not signed, and not a production acceptance. No host firewall, route, interface, service or namespace was changed.
+
+## Earlier increment: 0.3.8
 
 ## Included
 

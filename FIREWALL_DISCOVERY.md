@@ -8,7 +8,7 @@
 Linux NETLINK_NETFILTER
   → shared bounded raw-datagram transport
   → lsg-agent (explicit read-only capability)
-  → typed IPC v7
+  → typed IPC v8
   → authenticated Axum API with server-side pagination
   → Leptos Firewall / Read-only Discovery
 ```
@@ -25,7 +25,11 @@ Raw datagram сохраняется до typed decode в агентской па
 
 API/UI получают kind, family, таблицу/цепочку/имя, decimal handle, список expression names, порядковые attribute type IDs и `opaque` marker. Для `bitwise`, `cmp`, `immediate`, `lookup`, `meta` и `payload` передаётся ограниченная typed-проекция известных полей. Порядок и повторяющиеся поля сохраняются; значения неизвестных NLA не публикуются. На expression приходится максимум 32 поля, на rule — 16 expressions, на dump — 128 projected fields; обрезка помечает record/snapshot как PARTIAL. Opaque значения и точные expression trees остаются в raw capture агента.
 
-Текущая версия не строит полное семантическое представление expression values, NAT, verdict graph, counters, sets/maps contents, userdata, stateful objects или flowtable device associations. Эти records обозначаются OPAQUE; subsystem и общий snapshot получают PARTIAL. Отображение kind `set_or_map`/`map` является классификацией по доступным SET attributes и не заменяет полный map semantics.
+Версия 0.3.9 добавляет типизированные bounded поля set/map metadata и contents: flags, key/data type и длину, policy, set ID, timeout/GC interval, element count, ordered key/data bytes в hex, verdict code/chain/chain ID, timeout/expiration и object reference. Числа шириной u64 передаются строками. Для одного элемента показывается максимум 32 байта каждого value; максимум 64 элемента на record и 256 на snapshot. Значения остаются байтами в hex и не переименовываются в IP/CIDR без надёжной схемы типа.
+
+Повторяющиеся атрибуты и элементы сохраняют исходный порядок. Дубли, неизвестные NLA, userdata, вложенные descriptions/expressions, интервальный `KEY_END`, неизвестные flags, oversized values и превышение лимита помечают запись/подсистему PARTIAL/OPAQUE. Исходные datagrams остаются только в агентском capture; API получает ограниченную typed projection. Вердикт-коды и ссылки verdict-map сохраняются в пределах типов decoder, но фактический поток правил/цепочек и полная NAT/verdict семантика не вычисляются.
+
+Полное семантическое представление выражений, NAT, verdict graph, counters, stateful objects и flowtable device associations всё ещё отсутствует. Эти конструкции обозначаются OPAQUE; subsystem и общий snapshot получают PARTIAL. Отображение kind `set_or_map`/`map` остаётся классификацией по доступным SET attributes и не заменяет полный map semantics.
 
 ## Включение для локальной разработки
 

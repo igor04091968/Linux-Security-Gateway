@@ -530,25 +530,7 @@ async fn firewall_discovery(
         .records
         .into_iter()
         .filter(|record| kind.is_empty() || record.kind == kind)
-        .filter(|record| {
-            if needle.is_empty() {
-                return true;
-            }
-            [
-                record.kind.as_str(),
-                record.family.as_str(),
-                record.table.as_deref().unwrap_or_default(),
-                record.chain.as_deref().unwrap_or_default(),
-                record.name.as_deref().unwrap_or_default(),
-                record.handle.as_deref().unwrap_or_default(),
-            ]
-            .iter()
-            .any(|value| value.to_lowercase().contains(&needle))
-                || record
-                    .expressions
-                    .iter()
-                    .any(|value| value.to_lowercase().contains(&needle))
-        })
+        .filter(|record| firewall_record_matches_search(record, &needle))
         .collect();
     let record_count = filtered.len();
     let records = filtered
@@ -566,6 +548,59 @@ async fn firewall_discovery(
         statuses: snapshot.statuses,
         records,
     }))
+}
+
+fn firewall_record_matches_search(record: &lsg_core::FirewallRecord, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let needle = needle.to_lowercase();
+    [
+        record.kind.as_str(),
+        record.family.as_str(),
+        record.table.as_deref().unwrap_or_default(),
+        record.chain.as_deref().unwrap_or_default(),
+        record.name.as_deref().unwrap_or_default(),
+        record.handle.as_deref().unwrap_or_default(),
+    ]
+    .iter()
+    .any(|value| value.to_lowercase().contains(&needle))
+        || record
+            .expressions
+            .iter()
+            .any(|value| value.to_lowercase().contains(&needle))
+        || record.attributes.iter().any(|attribute| {
+            attribute.field.to_lowercase().contains(&needle)
+                || attribute
+                    .value
+                    .as_deref()
+                    .is_some_and(|value| value.to_lowercase().contains(&needle))
+        })
+        || record.set_elements.iter().any(|element| {
+            [
+                element.key_hex.as_deref(),
+                element.key_end_hex.as_deref(),
+                element.data_hex.as_deref(),
+                element.verdict_code.as_deref(),
+                element.verdict_chain.as_deref(),
+                element.verdict_chain_id.as_deref(),
+                element.object_reference.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| value.to_lowercase().contains(&needle))
+                || element
+                    .timeout_ms
+                    .as_deref()
+                    .is_some_and(|value| value.contains(&needle))
+                || element
+                    .expiration_ms
+                    .as_deref()
+                    .is_some_and(|value| value.contains(&needle))
+                || element
+                    .flags
+                    .is_some_and(|value| format!("0x{value:08x}").contains(&needle))
+        })
 }
 
 async fn firewall_snapshot(
@@ -2007,6 +2042,63 @@ async fn load_tls_config(
     axum_server::tls_rustls::RustlsConfig::from_pem_file(certificate, private_key)
         .await
         .map_err(|_| "TLS configuration invalid: certificate/private key could not be loaded")
+}
+
+#[cfg(test)]
+mod firewall_record_search_tests {
+    use super::*;
+
+    #[test]
+    fn firewall_search_includes_typed_set_attributes_keys_and_verdict_references() {
+        let record = lsg_core::FirewallRecord {
+            source_order: 0,
+            kind: "set_element".into(),
+            family: "inet".into(),
+            table: Some("filter".into()),
+            chain: None,
+            name: Some("verdict_map".into()),
+            handle: None,
+            expressions: vec![],
+            expression_details: vec![],
+            attributes: vec![lsg_core::FirewallObjectAttribute {
+                kind: 5,
+                field: "key_len_bytes".into(),
+                value: Some("16".into()),
+                recognized: true,
+            }],
+            set_elements: vec![lsg_core::FirewallSetElement {
+                source_order: 0,
+                key_hex: Some("0xc0000201".into()),
+                key_len_bytes: Some(4),
+                key_end_hex: None,
+                key_end_len_bytes: None,
+                data_hex: None,
+                data_len_bytes: None,
+                verdict_code: Some("jump".into()),
+                verdict_chain: Some("allowed".into()),
+                verdict_chain_id: Some("7".into()),
+                verdict_attributes: vec![],
+                flags: None,
+                timeout_ms: Some(u64::MAX.to_string()),
+                expiration_ms: None,
+                object_reference: None,
+                attribute_kinds: vec![1, 2, 4],
+                opaque: false,
+            }],
+            attribute_kinds: vec![1, 2, 3],
+            opaque: false,
+        };
+
+        assert!(firewall_record_matches_search(&record, "KEY_LEN_BYTES"));
+        assert!(firewall_record_matches_search(&record, "0xC0000201"));
+        assert!(firewall_record_matches_search(&record, "ALLOWED"));
+        assert!(firewall_record_matches_search(
+            &record,
+            "18446744073709551615"
+        ));
+        assert!(!firewall_record_matches_search(&record, "not-present"));
+        assert!(firewall_record_matches_search(&record, ""));
+    }
 }
 
 #[cfg(any())]

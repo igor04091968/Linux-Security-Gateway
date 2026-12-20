@@ -674,10 +674,10 @@ try {
       source: 'synthetic_browser_fixture',
       state: 'partial',
       raw_capture_complete: true,
-      record_count: 1,
+      record_count: 2,
       offset: 0,
       limit: 50,
-      statuses: [{ subsystem: 'rules', state: 'partial', record_count: 1, error_code: 'opaque_attributes_or_expressions' }],
+      statuses: [{ subsystem: 'rules', state: 'partial', record_count: 1, error_code: 'opaque_attributes_or_expressions' }, { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' }],
       records: [{
         source_order: 0,
         kind: 'rule',
@@ -691,8 +691,45 @@ try {
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
         ],
+        attributes: [],
+        set_elements: [],
         attribute_kinds: [1, 1],
         opaque: true,
+      }, {
+        source_order: 1,
+        kind: 'set_element',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'verdict_map',
+        handle: null,
+        expressions: [],
+        expression_details: [],
+        attributes: [],
+        set_elements: [{
+          source_order: 0,
+          key_hex: '0xc0000201',
+          key_len_bytes: 4,
+          key_end_hex: null,
+          key_end_len_bytes: null,
+          data_hex: null,
+          data_len_bytes: null,
+          verdict_code: 'jump',
+          verdict_chain: 'allowed',
+          verdict_chain_id: '7',
+          verdict_attributes: [
+            { kind: 1, field: 'code', value: 'jump', recognized: true },
+            { kind: 2, field: 'chain', value: 'allowed', recognized: true },
+          ],
+          flags: 0,
+          timeout_ms: '9007199254740993',
+          expiration_ms: null,
+          object_reference: null,
+          attribute_kinds: [1, 2, 4],
+          opaque: false,
+        }],
+        attribute_kinds: [1, 2, 3],
+        opaque: false,
       }],
     }),
   }));
@@ -700,6 +737,7 @@ try {
   await page.getByRole('heading', { level: 1, name: 'Read-only Discovery' }).waitFor();
   await page.getByText('meta(key=Iifname)', { exact: false }).waitFor();
   await page.getByText('cmp(data=hex:fixture) [OPAQUE]', { exact: false }).waitFor();
+  await page.getByText('elements: #0 key=0xc0000201 data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
   await take(page, 'nftables-expression-synthetic-1440x900.png');

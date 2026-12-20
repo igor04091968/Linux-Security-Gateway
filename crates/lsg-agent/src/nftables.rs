@@ -16,7 +16,8 @@ use std::{
 
 use lsg_core::{
     AgentFirewallResponse, FirewallDataState, FirewallExpression, FirewallExpressionAttribute,
-    FirewallRecord, FirewallSubsystemStatus,
+    FirewallObjectAttribute, FirewallRecord, FirewallSetElement, FirewallSetVerdictAttribute,
+    FirewallSubsystemStatus,
 };
 use lsg_netfilter::{
     DecodedMessage, InventoryDump, build_inventory_request, build_set_elements_request,
@@ -26,8 +27,8 @@ use netlink_packet_core::Nla;
 use netlink_packet_netfilter::{
     NetfilterMessageInner, NetfilterProtoFamily,
     nftables::{
-        ChainAttribute, NfTablesMessage, RuleAttribute, SetAttribute, SetElementList,
-        TableAttribute,
+        ChainAttribute, DataAttribute, ListAttribute, NfTablesMessage, RuleAttribute, SetAttribute,
+        SetElementAttribute, SetElementList, TableAttribute, Verdict, VerdictAttribute,
     },
 };
 use netlink_sys::protocols::NETLINK_NETFILTER;
@@ -43,6 +44,11 @@ const MAX_CAPTURE_SNAPSHOTS: usize = 16;
 const MAX_RECORDS: usize = 500;
 const MAX_EXPRESSION_ATTRIBUTE_PROJECTIONS_PER_DUMP: usize = 128;
 const MAX_SET_ELEMENT_DUMPS: usize = 10;
+const MAX_SET_ELEMENTS_PER_SNAPSHOT: usize = 256;
+const MAX_SET_ELEMENTS_PER_RECORD: usize = 64;
+const MAX_SET_ATTRIBUTES_PER_RECORD: usize = 64;
+const MAX_SET_VALUE_BYTES: usize = 32;
+const MAX_SET_FIELD_CHARS: usize = 64;
 const MAX_ATTRIBUTE_KINDS_PER_RECORD: usize = 64;
 const NFTABLES_SUBSYSTEM: u16 = 10;
 static NEXT_SEQUENCE: AtomicU32 = AtomicU32::new(1);
@@ -183,6 +189,7 @@ pub async fn execute() -> AgentFirewallResponse {
     let mut statuses = Vec::new();
     let mut records = Vec::new();
     let mut sets = Vec::new();
+    let mut set_element_budget = MAX_SET_ELEMENTS_PER_SNAPSHOT;
     for dump in [
         InventoryDump::Tables,
         InventoryDump::Chains,
@@ -196,7 +203,14 @@ pub async fn execute() -> AgentFirewallResponse {
         if result.is_err() {
             mark_capture_incomplete(&snapshot_id);
         }
-        collect_dump(&mut statuses, &mut records, &mut sets, name, result);
+        collect_dump(
+            &mut statuses,
+            &mut records,
+            &mut sets,
+            &mut set_element_budget,
+            name,
+            result,
+        );
         if records.len() >= MAX_RECORDS {
             statuses.push(FirewallSubsystemStatus {
                 subsystem: "record_limit".into(),
@@ -242,9 +256,17 @@ pub async fn execute() -> AgentFirewallResponse {
                             if let Some(record) =
                                 project_set_elements(&message, records.len() as u64)
                             {
+                                let (record, truncated) =
+                                    bound_set_element_projection(record, &mut set_element_budget);
                                 opaque_elements += u64::from(record.opaque);
                                 element_status.record_count += 1;
                                 records.push(record);
+                                if truncated {
+                                    element_status.state = FirewallDataState::Partial;
+                                    element_status.error_code =
+                                        Some("set_element_limit_reached".into());
+                                    break 'set_dumps;
+                                }
                             }
                         }
                     }
@@ -374,6 +396,7 @@ fn collect_dump(
     statuses: &mut Vec<FirewallSubsystemStatus>,
     records: &mut Vec<FirewallRecord>,
     sets: &mut Vec<(String, String)>,
+    set_element_budget: &mut usize,
     name: &str,
     result: Result<Vec<DecodedMessage>, String>,
 ) {
@@ -390,6 +413,8 @@ fn collect_dump(
                     break;
                 }
                 if let Some((mut record, set)) = project_message(&message, records.len() as u64) {
+                    let (bounded, _) = bound_set_element_projection(record, set_element_budget);
+                    record = bounded;
                     bound_expression_projection(&mut record, &mut expression_attribute_budget);
                     count += 1;
                     opaque_records += u64::from(record.opaque);
@@ -466,6 +491,8 @@ fn project_message(
         handle: None,
         expressions: Vec::new(),
         expression_details: Vec::new(),
+        attributes: Vec::new(),
+        set_elements: Vec::new(),
         attribute_kinds: Vec::new(),
         opaque: false,
     };
@@ -563,25 +590,125 @@ fn project_message(
                     SetAttribute::Table(table) => record.table = Some(table.clone()),
                     SetAttribute::Name(name) => record.name = Some(name.clone()),
                     SetAttribute::Handle(handle) => record.handle = Some(handle.to_string()),
-                    SetAttribute::DataType(_) | SetAttribute::DataLen(_) => {
-                        record.kind = "map".into()
+                    SetAttribute::Flags(flags) => {
+                        push_object_attribute(
+                            &mut record,
+                            attribute.kind(),
+                            "flags",
+                            Some(format!("0x{:08x}", flags.bits())),
+                            true,
+                        );
+                        record.opaque |= flags.bits() & !0x1ff != 0;
                     }
-                    SetAttribute::Other(_)
-                    | SetAttribute::UserData(_)
-                    | SetAttribute::Unspecified
-                    | SetAttribute::Flags(_)
-                    | SetAttribute::KeyType(_)
-                    | SetAttribute::KeyLen(_)
-                    | SetAttribute::Policy(_)
-                    | SetAttribute::Description(_)
-                    | SetAttribute::Id(_)
-                    | SetAttribute::Timeout(_)
-                    | SetAttribute::GarbageCollectionInterval(_)
-                    | SetAttribute::ObjectType(_)
-                    | SetAttribute::Expression(_)
-                    | SetAttribute::ListExpressions(_)
-                    | SetAttribute::Type(_)
-                    | SetAttribute::Count(_) => record.opaque = true,
+                    SetAttribute::KeyType(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "key_type",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::KeyLen(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "key_len_bytes",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::DataType(value) => {
+                        record.kind = "map".into();
+                        push_object_attribute(
+                            &mut record,
+                            attribute.kind(),
+                            "data_type",
+                            Some(value.to_string()),
+                            true,
+                        );
+                    }
+                    SetAttribute::DataLen(value) => {
+                        record.kind = "map".into();
+                        push_object_attribute(
+                            &mut record,
+                            attribute.kind(),
+                            "data_len_bytes",
+                            Some(value.to_string()),
+                            true,
+                        );
+                    }
+                    SetAttribute::Policy(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "policy",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::Id(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "set_id",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::Timeout(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "timeout_ms",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::GarbageCollectionInterval(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "gc_interval_ms",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::ObjectType(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "object_type",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::Count(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "element_count",
+                        Some(value.to_string()),
+                        true,
+                    ),
+                    SetAttribute::Type(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "backend_type",
+                        Some(value.clone()),
+                        true,
+                    ),
+                    SetAttribute::UserData(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "userdata",
+                        Some(format!("opaque_len={}", value.len())),
+                        false,
+                    ),
+                    SetAttribute::Description(value) => push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "description",
+                        Some(format!("opaque_items={}", value.len())),
+                        false,
+                    ),
+                    SetAttribute::Expression(_) | SetAttribute::ListExpressions(_) => {
+                        push_object_attribute(
+                            &mut record,
+                            attribute.kind(),
+                            "expression",
+                            None,
+                            false,
+                        );
+                    }
+                    SetAttribute::Other(_) | SetAttribute::Unspecified => {
+                        push_object_attribute(&mut record, attribute.kind(), "unknown", None, false)
+                    }
                     _ => {}
                 }
             }
@@ -591,7 +718,6 @@ fn project_message(
         }
         NfTablesMessage::NewSetElement(value) => {
             record.kind = "set_element".into();
-            record.opaque = true;
             for attribute in &value.attributes {
                 track_attribute(&mut record, attribute.kind());
                 if let SetElementList::Table(table) = attribute {
@@ -599,6 +725,40 @@ fn project_message(
                 }
                 if let SetElementList::Set(name) = attribute {
                     record.name = Some(name.clone());
+                }
+                if let SetElementList::Elements(elements) = attribute {
+                    for (index, list_item) in elements.iter().enumerate() {
+                        match list_item {
+                            ListAttribute::Element(attributes) => {
+                                if record.set_elements.len() >= MAX_SET_ELEMENTS_PER_RECORD {
+                                    record.opaque = true;
+                                    break;
+                                }
+                                let element = project_set_element(attributes, index as u32);
+                                record.opaque |= element.opaque;
+                                record.set_elements.push(element);
+                            }
+                            ListAttribute::Unspec | ListAttribute::Other(_) => {
+                                record.opaque = true;
+                            }
+                            _ => record.opaque = true,
+                        }
+                    }
+                    if elements.len() > MAX_SET_ELEMENTS_PER_RECORD {
+                        record.opaque = true;
+                    }
+                }
+                if matches!(
+                    attribute,
+                    SetElementList::Other(_) | SetElementList::Unspecified
+                ) {
+                    push_object_attribute(
+                        &mut record,
+                        attribute.kind(),
+                        "unknown_set_element_list_attribute",
+                        None,
+                        false,
+                    );
                 }
             }
         }
@@ -619,6 +779,196 @@ fn project_message(
         _ => return None,
     }
     Some((record, set_key))
+}
+
+fn push_object_attribute(
+    record: &mut FirewallRecord,
+    kind: u16,
+    field: &str,
+    value: Option<String>,
+    recognized: bool,
+) {
+    if record.attributes.len() >= MAX_SET_ATTRIBUTES_PER_RECORD {
+        record.opaque = true;
+        return;
+    }
+    let (field, field_complete) = bounded_text(field, MAX_SET_FIELD_CHARS);
+    let value = value.map(|value| {
+        let (value, complete) = bounded_text(&value, 256);
+        if !complete {
+            record.opaque = true;
+        }
+        value
+    });
+    if !field_complete || !recognized {
+        record.opaque = true;
+    }
+    record.attributes.push(FirewallObjectAttribute {
+        kind,
+        field,
+        value,
+        recognized,
+    });
+}
+
+fn project_set_element(
+    attributes: &[SetElementAttribute],
+    source_order: u32,
+) -> FirewallSetElement {
+    let mut result = FirewallSetElement {
+        source_order,
+        key_hex: None,
+        key_len_bytes: None,
+        key_end_hex: None,
+        key_end_len_bytes: None,
+        data_hex: None,
+        data_len_bytes: None,
+        verdict_code: None,
+        verdict_chain: None,
+        verdict_chain_id: None,
+        verdict_attributes: Vec::new(),
+        flags: None,
+        timeout_ms: None,
+        expiration_ms: None,
+        object_reference: None,
+        attribute_kinds: Vec::new(),
+        opaque: false,
+    };
+    for attribute in attributes {
+        let kind = attribute.kind();
+        if result.attribute_kinds.len() >= MAX_SET_ATTRIBUTES_PER_RECORD {
+            result.opaque = true;
+            break;
+        }
+        if result.attribute_kinds.contains(&kind) {
+            result.opaque = true;
+        }
+        result.attribute_kinds.push(kind);
+        match attribute {
+            SetElementAttribute::Key(data) => project_set_data(data, "key", &mut result),
+            SetElementAttribute::Data(data) => project_set_data(data, "data", &mut result),
+            SetElementAttribute::Flags(flags) => {
+                result.flags = Some(flags.bits());
+                result.opaque |= flags.bits() & !0x3 != 0;
+            }
+            SetElementAttribute::Timeout(value) => result.timeout_ms = Some(value.to_string()),
+            SetElementAttribute::Expiration(value) => {
+                result.expiration_ms = Some(value.to_string())
+            }
+            SetElementAttribute::ObjectRefrence(value) => {
+                let (value, complete) = bounded_text(value, 128);
+                result.object_reference = Some(value);
+                result.opaque |= !complete;
+            }
+            SetElementAttribute::UserData(_)
+            | SetElementAttribute::Expression(_)
+            | SetElementAttribute::ListExpressions(_)
+            | SetElementAttribute::KeyEnd(_)
+            | SetElementAttribute::Other(_)
+            | SetElementAttribute::Unspecified => result.opaque = true,
+            _ => result.opaque = true,
+        }
+    }
+    result
+}
+
+fn project_set_data(data: &DataAttribute, field: &str, element: &mut FirewallSetElement) {
+    match data {
+        DataAttribute::Value(bytes) => {
+            let (hex, complete) = bounded_hex(bytes, MAX_SET_VALUE_BYTES);
+            match field {
+                "key" => {
+                    element.key_hex.get_or_insert(hex);
+                    element.key_len_bytes.get_or_insert(bytes.len() as u64);
+                }
+                "data" => {
+                    element.data_hex.get_or_insert(hex);
+                    element.data_len_bytes.get_or_insert(bytes.len() as u64);
+                }
+                _ => element.opaque = true,
+            }
+            element.opaque |= !complete;
+        }
+        DataAttribute::Verdict(attributes) if field == "data" => {
+            for attribute in attributes {
+                let (field, value, recognized) = match attribute {
+                    VerdictAttribute::Code(code) => {
+                        let value = match code {
+                            Verdict::Continue => "continue".into(),
+                            Verdict::Break => "break".into(),
+                            Verdict::Jump => "jump".into(),
+                            Verdict::Goto => "goto".into(),
+                            Verdict::Return => "return".into(),
+                            Verdict::Other(value) => value.to_string(),
+                            _ => "unknown_verdict".into(),
+                        };
+                        element.verdict_code.get_or_insert(value.clone());
+                        ("code", Some(value), true)
+                    }
+                    VerdictAttribute::Chain(value) => {
+                        let (value, complete) = bounded_text(value, 128);
+                        element.verdict_chain.get_or_insert(value.clone());
+                        ("chain", Some(value), complete)
+                    }
+                    VerdictAttribute::ChainId(value) => {
+                        let value = value.to_string();
+                        element.verdict_chain_id.get_or_insert(value.clone());
+                        ("chain_id", Some(value), true)
+                    }
+                    VerdictAttribute::Other(_) | VerdictAttribute::Unspecified => {
+                        ("unknown", None, false)
+                    }
+                    _ => ("unknown", None, false),
+                };
+                if element.verdict_attributes.len() >= MAX_SET_ATTRIBUTES_PER_RECORD {
+                    element.opaque = true;
+                    break;
+                }
+                element
+                    .verdict_attributes
+                    .push(FirewallSetVerdictAttribute {
+                        kind: attribute.kind(),
+                        field: field.into(),
+                        value,
+                        recognized,
+                    });
+                element.opaque |= !recognized;
+            }
+        }
+        DataAttribute::Verdict(_) | DataAttribute::Other(_) | DataAttribute::Unspec => {
+            element.opaque = true
+        }
+        _ => element.opaque = true,
+    }
+}
+
+fn bounded_hex(bytes: &[u8], maximum: usize) -> (String, bool) {
+    use std::fmt::Write as _;
+    let mut value = String::with_capacity(2 + maximum * 2);
+    value.push_str("0x");
+    for byte in bytes.iter().take(maximum) {
+        let _ = write!(value, "{byte:02x}");
+    }
+    (value, bytes.len() <= maximum)
+}
+
+fn bounded_text(value: &str, maximum: usize) -> (String, bool) {
+    let bounded: String = value.chars().take(maximum).collect();
+    let complete = bounded.len() == value.len();
+    (bounded, complete)
+}
+
+fn bound_set_element_projection(
+    mut record: FirewallRecord,
+    remaining: &mut usize,
+) -> (FirewallRecord, bool) {
+    let truncated = record.set_elements.len() > *remaining;
+    if truncated {
+        record.set_elements.truncate(*remaining);
+        record.opaque = true;
+    }
+    *remaining = remaining.saturating_sub(record.set_elements.len());
+    (record, truncated)
 }
 
 fn track_attribute(record: &mut FirewallRecord, kind: u16) {
@@ -732,6 +1082,34 @@ fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use netlink_packet_core::NetlinkMessage;
+    use netlink_packet_netfilter::{
+        NetfilterHeader,
+        nftables::{SetElementFlags, SetElementMessage, SetFlags, SetMessage},
+    };
+
+    fn decoded_nft(message: NfTablesMessage) -> DecodedMessage {
+        let payload = netlink_packet_netfilter::NetfilterMessage::new(
+            NetfilterHeader::new(NetfilterProtoFamily::Inet, 0, 0),
+            NetfilterMessageInner::NfTables(message),
+        );
+        let mut frame = NetlinkMessage::from(payload);
+        frame.header.flags = 0x2; // NLM_F_MULTI
+        frame.header.sequence_number = 1;
+        frame.finalize();
+        let mut datagram = vec![0; frame.buffer_len()];
+        frame.serialize(&mut datagram);
+        datagram.extend_from_slice(&20_u32.to_ne_bytes());
+        datagram.extend_from_slice(&3_u16.to_ne_bytes()); // NLMSG_DONE
+        datagram.extend_from_slice(&0_u16.to_ne_bytes());
+        datagram.extend_from_slice(&1_u32.to_ne_bytes());
+        datagram.extend_from_slice(&0_u32.to_ne_bytes());
+        datagram.extend_from_slice(&0_i32.to_ne_bytes());
+        let mut snapshot = decode_dump_datagram(&datagram, 1).unwrap();
+        assert!(snapshot.done);
+        assert_eq!(snapshot.messages.len(), 1);
+        snapshot.messages.remove(0)
+    }
 
     #[test]
     fn raw_capture_keeps_original_datagrams_and_enforces_limits() {
@@ -766,6 +1144,8 @@ mod tests {
             handle: None,
             expressions: vec![],
             expression_details: vec![],
+            attributes: vec![],
+            set_elements: vec![],
             attribute_kinds: vec![1, 1],
             opaque: true,
         };
@@ -796,6 +1176,8 @@ mod tests {
                     .collect(),
                 decoded: true,
             }],
+            attributes: vec![],
+            set_elements: vec![],
             attribute_kinds: vec![],
             opaque: false,
         };
@@ -807,5 +1189,142 @@ mod tests {
         assert_eq!(record.expression_details[0].attributes.len(), 128);
         assert!(!record.expression_details[0].decoded);
         assert!(record.opaque);
+    }
+
+    #[test]
+    fn set_and_map_metadata_preserve_order_duplicates_and_wide_values() {
+        let decoded = decoded_nft(NfTablesMessage::NewSet(SetMessage {
+            attributes: vec![
+                SetAttribute::Table("filter".into()),
+                SetAttribute::Name("trusted".into()),
+                SetAttribute::Handle(u64::MAX),
+                SetAttribute::KeyType(7),
+                SetAttribute::KeyType(8),
+                SetAttribute::KeyLen(16),
+                SetAttribute::DataType(9),
+                SetAttribute::DataLen(8),
+                SetAttribute::Timeout(u64::MAX),
+                SetAttribute::GarbageCollectionInterval(250),
+                SetAttribute::Count(u32::MAX),
+                SetAttribute::Flags(SetFlags::from_bits_retain(0x8)),
+            ],
+        }));
+        let (record, set_key) = project_message(&decoded, 2).unwrap();
+
+        assert_eq!(record.kind, "map");
+        assert_eq!(record.table.as_deref(), Some("filter"));
+        assert_eq!(record.name.as_deref(), Some("trusted"));
+        assert_eq!(record.handle.as_deref(), Some("18446744073709551615"));
+        assert_eq!(set_key, Some(("filter".into(), "trusted".into())));
+        assert_eq!(record.attributes[0].field, "key_type");
+        assert_eq!(record.attributes[0].value.as_deref(), Some("7"));
+        assert_eq!(record.attributes[1].field, "key_type");
+        assert_eq!(record.attributes[1].value.as_deref(), Some("8"));
+        assert!(record.opaque, "duplicate known attributes must be explicit");
+        assert!(record.attributes.iter().any(|item| {
+            item.field == "timeout_ms" && item.value.as_deref() == Some("18446744073709551615")
+        }));
+        assert!(record.attributes.iter().any(|item| {
+            item.field == "element_count" && item.value.as_deref() == Some("4294967295")
+        }));
+        let mut statuses = Vec::new();
+        let mut records = Vec::new();
+        let mut sets = Vec::new();
+        let mut element_budget = MAX_SET_ELEMENTS_PER_SNAPSHOT;
+        collect_dump(
+            &mut statuses,
+            &mut records,
+            &mut sets,
+            &mut element_budget,
+            "sets_and_maps",
+            Ok(vec![decoded]),
+        );
+        assert_eq!(statuses[0].state, FirewallDataState::Partial);
+        assert_eq!(
+            statuses[0].error_code.as_deref(),
+            Some("opaque_attributes_or_expressions")
+        );
+    }
+
+    #[test]
+    fn set_elements_keep_keys_verdict_maps_timeout_and_unknowns_visible() {
+        let decoded = decoded_nft(NfTablesMessage::NewSetElement(SetElementMessage {
+            attributes: vec![
+                SetElementList::Table("filter".into()),
+                SetElementList::Set("verdicts".into()),
+                SetElementList::Elements(vec![
+                    ListAttribute::Element(vec![
+                        SetElementAttribute::Key(DataAttribute::Value(vec![192, 0, 2, 1])),
+                        SetElementAttribute::Data(DataAttribute::Verdict(vec![
+                            VerdictAttribute::Code(Verdict::Jump),
+                            VerdictAttribute::Chain("allow".into()),
+                            VerdictAttribute::ChainId(7),
+                        ])),
+                        SetElementAttribute::Timeout(u64::MAX),
+                        SetElementAttribute::Expiration(9),
+                        SetElementAttribute::Flags(SetElementFlags::from_bits_retain(1)),
+                    ]),
+                    ListAttribute::Element(vec![
+                        SetElementAttribute::Key(DataAttribute::Value(vec![1; 40])),
+                        SetElementAttribute::UserData(vec![0xaa, 0xbb]),
+                    ]),
+                ]),
+            ],
+        }));
+        let (record, _) = project_message(&decoded, 4).unwrap();
+
+        assert_eq!(record.set_elements.len(), 2);
+        assert_eq!(record.set_elements[0].source_order, 0);
+        assert_eq!(
+            record.set_elements[0].key_hex.as_deref(),
+            Some("0xc0000201")
+        );
+        assert_eq!(record.set_elements[0].verdict_code.as_deref(), Some("jump"));
+        assert_eq!(
+            record.set_elements[0].verdict_chain.as_deref(),
+            Some("allow")
+        );
+        assert_eq!(
+            record.set_elements[0].verdict_chain_id.as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            record.set_elements[0].timeout_ms.as_deref(),
+            Some("18446744073709551615")
+        );
+        assert!(!record.set_elements[0].opaque);
+        assert_eq!(record.set_elements[1].key_len_bytes, Some(40));
+        assert_eq!(
+            record.set_elements[1].key_hex.as_deref(),
+            Some("0x0101010101010101010101010101010101010101010101010101010101010101")
+        );
+        assert!(
+            record.set_elements[1].opaque,
+            "truncation and userdata are partial"
+        );
+        assert!(record.opaque);
+    }
+
+    #[test]
+    fn set_element_limits_mark_records_partial_instead_of_silent_truncation() {
+        let elements = (0..MAX_SET_ELEMENTS_PER_RECORD + 1)
+            .map(|_| {
+                ListAttribute::Element(vec![SetElementAttribute::Key(DataAttribute::Value(vec![
+                    1, 2, 3, 4,
+                ]))])
+            })
+            .collect();
+        let decoded = decoded_nft(NfTablesMessage::NewSetElement(SetElementMessage {
+            attributes: vec![SetElementList::Elements(elements)],
+        }));
+        let (record, _) = project_message(&decoded, 0).unwrap();
+        assert_eq!(record.set_elements.len(), MAX_SET_ELEMENTS_PER_RECORD);
+        assert!(record.opaque);
+        let mut budget = 2;
+        let (record, truncated) = bound_set_element_projection(record, &mut budget);
+        assert_eq!(record.set_elements.len(), 2);
+        assert!(truncated);
+        assert!(record.opaque);
+        assert_eq!(budget, 0);
     }
 }
