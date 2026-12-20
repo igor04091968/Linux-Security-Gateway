@@ -1,0 +1,13 @@
+{
+  "ifindex": 9,
+  "addresses": [
+    {"family":"ipv4","address":"192.0.2.9","prefix_length":24,"scope":"universe","raw_flags":130,"opaque_attribute":{"kind":64000,"value_hex":"aabb"}},
+    {"family":"ipv4","address":"192.0.2.10","prefix_length":24,"scope":"universe","raw_flags":0,"opaque_attribute":null},
+    {"family":"ipv6","address":"2001:db8::9","prefix_length":64,"scope":"universe","raw_flags":0,"opaque_attribute":null}
+  ],
+  "stats64": {
+    "rx_bytes":5000000123,"tx_bytes":6000000456,"rx_packets":9000000001,"tx_packets":10,
+    "rx_errors":0,"tx_errors":0,"rx_dropped":0,"tx_dropped":0
+  },
+  "link_unknown_attribute":{"kind":65000,"value_hex":"01020304"}
+}

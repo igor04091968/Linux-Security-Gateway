@@ -61,7 +61,7 @@ Apply разрешён только после `Validate`, durable `Snapshot`, �
 
 Основной будущий backend — прямой Netlink через привилегированный агент. CLI wrappers не являются fallback. В TASK-001 `netlink-packet-netfilter 0.4.0` и `netlink-packet-core 0.9.0` задействованы только для offline decoding синтетических байтов в изолированном `lsg-netfilter`; пакеты MIT. Raw datagram и message frames хранятся независимо от typed projection. Неизвестные сообщения/атрибуты/выражения остаются opaque и read-only; ошибочный dump не считается пустой конфигурацией. Никакой typed re-serialization, socket, capability, live discovery, Apply, flush или rollback через raw dump в этой реализации нет.
 
-`lsg-api`, `lsg-web` и `lsg-agent` не зависят от Netlink crate и не могут передать сырые сообщения в ядро. Переход к реальному native adapter, generation-safe batch, ACK/DONE/multicast, watchdog и отдельным network-namespace испытаниям требует отдельного TASK/разрешения владельца.
+На этапе TASK-001 `lsg-api`, `lsg-web` и `lsg-agent` не зависели от Netlink crate и не могли передать сырые сообщения в ядро. Для агента это ограничение заменено read-only adapter в ADR-013; API и WASM по-прежнему не имеют прямой Netlink-зависимости. Generation-safe batch, ACK/DONE/multicast для записей, watchdog и network-namespace испытания остаются вне scope.
 
 ## ADR-009 · Статус TASK-000 по утверждённому evidence baseline
 
@@ -78,3 +78,17 @@ Apply разрешён только после `Validate`, durable `Snapshot`, �
 **Статус:** принято как local prototype; production isolation не подтверждена. Формат описан в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).
 
 `lsg-api` вызывает `lsg-agent` через UDS с `SO_PEERCRED`, фиксированными типизированными JSON-командами, ограничением кадра и timeout. Оба процесса работают без root, capabilities и системного сетевого доступа. Запрещены произвольные команды, сырой Netlink и сетевые операции. Cross-UID эксплуатационная проверка и service accounts для systemd остаются открытыми.
+
+## ADR-013 · Read-only discovery интерфейсов TASK-003.1
+
+**Статус:** принято для локального непривилегированного прототипа. Дата: 2026-12-20.
+
+Только `lsg-agent` использует `rtnetlink 0.24.0` и `netlink-packet-route 0.34.0` через `NETLINK_ROUTE`. Агент отправляет только `RTM_GETLINK` и `RTM_GETADDR`, а новые запросы доступны лишь с явным `--readonly-interface-discovery`. Axum вызывает фиксированные IPC enum операции после аутентификации и серверной проверки `network.interfaces.view`. Leptos/WASM не имеет зависимости Netlink. nftables, conntrack и изменяющие операции отсутствуют.
+
+Снимок принимается только после корректного multipart `DONE`. Interrupted dump, Netlink error, overrun, timeout и отсутствие завершающего сообщения дают ошибку/повтор, не пустую конфигурацию. Повтор ограничен двумя попытками и двумя секундами на dump. API и агент требуют отдельного явного включения discovery. Неизвестные/unprojected NLA сохраняются как encoded hex; typed kind может содержать маску type bits, поэтому encoded bytes остаются первичным представлением. Отсутствующие значения остаются `None`.
+
+Локальный runtime smoke от 2026-12-20 получил ответ семейства `NETLINK_ROUTE` и namespace identity, но snapshot имеет статус `partial`: список интерфейсов пуст, а часть адресов не соответствует объектам в link dump (`orphan_address_records`). Runtime-проверка не подтвердила отображение интерфейсов; acceptance TASK-003.1 остаётся PARTIAL до повторной проверки в среде с согласованными данными.
+
+Сборка проверяет отсутствие Netlink crates в API/WASM и отсутствие Netfilter/CLI/write API в discovery. Для opaque NLA применяется малый encoder: стандартный emitter `netlink-packet-core 0.9.0` затирает `NLA_F_NET_BYTEORDER` при одновременных `NLA_F_NESTED` и `NLA_F_NET_BYTEORDER`. `encoded_hex` сохраняет оба флага и payload, но padding канонизируется нулями, поскольку typed parser его не сохраняет. Это не raw datagram и не round-trip для изменений.
+
+Прототип не устанавливает межпользовательскую границу: API и агент пока запускаются под одним UID. Read-only runtime, проверки `MSG_TRUNC`/`ENOBUFS` для transport, уведомления о drift и производственное hardening фиксируются отдельно.

@@ -15,9 +15,9 @@ use tokio::{
     time::timeout,
 };
 
-pub const PROTOCOL_VERSION: u16 = 1;
-pub const MAX_FRAME_BYTES: usize = 16 * 1024;
-pub const IPC_TIMEOUT: Duration = Duration::from_secs(2);
+pub const PROTOCOL_VERSION: u16 = 2;
+pub const MAX_FRAME_BYTES: usize = 256 * 1024;
+pub const IPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +26,10 @@ pub enum AgentCommand {
     Version,
     Capabilities,
     SelfTest,
+    ListInterfaces,
+    GetInterface { ifindex: u32 },
+    ListInterfaceAddresses { ifindex: u32 },
+    GetInterfaceStatistics { ifindex: u32 },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -55,6 +59,11 @@ pub enum AgentResult {
     },
     Error {
         code: String,
+    },
+    Discovery {
+        component: String,
+        version: String,
+        payload: Box<lsg_core::AgentNetworkResponse>,
     },
 }
 
@@ -91,6 +100,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<AgentRequest, IpcError> {
         return Err(IpcError::VersionMismatch);
     }
     if request.request_id.is_empty() || request.request_id.len() > 80 {
+        return Err(IpcError::Malformed);
+    }
+    if matches!(
+        request.command,
+        AgentCommand::GetInterface { ifindex: 0 }
+            | AgentCommand::ListInterfaceAddresses { ifindex: 0 }
+            | AgentCommand::GetInterfaceStatistics { ifindex: 0 }
+    ) {
         return Err(IpcError::Malformed);
     }
     Ok(request)
@@ -139,7 +156,21 @@ pub async fn exchange_as(
     {
         return Err(IpcError::UnauthorizedPeer);
     }
-    let request = request(command);
+    exchange_as_request(path, request(command), expected_uid).await
+}
+
+pub async fn exchange_as_request(
+    path: &Path,
+    request: AgentRequest,
+    expected_uid: u32,
+) -> Result<AgentResponse, IpcError> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_socket()
+        || metadata.uid() != expected_uid
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(IpcError::UnauthorizedPeer);
+    }
     timeout(IPC_TIMEOUT, async {
         let mut stream = UnixStream::connect(path).await?;
         let peer = stream.peer_cred()?;
@@ -170,16 +201,16 @@ mod tests {
     #[test]
     fn unknown_commands_fields_and_versions_fail_closed() {
         assert!(matches!(
-            decode_request(br#"{"protocol_version":1,"request_id":"x","command":"shell"}"#),
+            decode_request(br#"{"protocol_version":2,"request_id":"x","command":"shell"}"#),
             Err(IpcError::Malformed)
         ));
         assert!(matches!(
-            decode_request(br#"{"protocol_version":2,"request_id":"x","command":"ping"}"#),
+            decode_request(br#"{"protocol_version":1,"request_id":"x","command":"ping"}"#),
             Err(IpcError::VersionMismatch)
         ));
         assert!(matches!(
             decode_request(
-                br#"{"protocol_version":1,"request_id":"x","command":"ping","arguments":[]}"#
+                br#"{"protocol_version":2,"request_id":"x","command":"ping","arguments":[]}"#
             ),
             Err(IpcError::Malformed)
         ));

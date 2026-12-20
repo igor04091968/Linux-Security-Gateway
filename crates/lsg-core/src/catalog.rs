@@ -75,6 +75,9 @@ impl NavigationCatalog {
                         "/interfaces/assignments",
                         "MENU-014",
                     ),
+                    ("vlans", "VLANs", "/interfaces/vlans", "MENU-017"),
+                    ("bridges", "Bridges", "/interfaces/bridges", "MENU-018"),
+                    ("bonds", "Bonds", "/interfaces/bonds", "TASK-003.1"),
                     ("wan", "WAN", "/interfaces/wan", "MENU-015"),
                     ("lan", "LAN", "/interfaces/lan", "MENU-016"),
                 ],
@@ -163,6 +166,11 @@ impl NavigationCatalog {
                             "/system/sessions" => "system.sessions",
                             "/status/authentication-logs" => "status.auth_logs",
                             "/status/audit-logs" => "status.audit_logs",
+                            "/interfaces/assignments" => "network.interfaces",
+                            "/interfaces/vlans" => "network.interfaces",
+                            "/interfaces/bridges" => "network.interfaces",
+                            "/interfaces/bonds" => "network.interfaces",
+                            "/status/interfaces" => "network.interfaces",
                             "/firewall/rules" => "firewall.rules.viewer",
                             _ => "page.not_implemented",
                         }
@@ -247,11 +255,11 @@ impl NavigationCatalog {
                 note: "Управление firewall не реализовано и не включено.".to_owned(),
             },
             Capability {
-                id: "network.discovery".to_owned(),
-                label: "Обнаружение сети".to_owned(),
-                state: CapabilityState::NotImplemented,
+                id: "network.interfaces".to_owned(),
+                label: "Read-only обнаружение интерфейсов".to_owned(),
+                state: CapabilityState::Implemented,
                 module: Some("discovery".to_owned()),
-                note: "Обнаружение компонентов хоста в этом каркасе не реализовано.".to_owned(),
+                note: "Только NETLINK_ROUTE RTM_GETLINK/RTM_GETADDR через явно запущенный агент. Запись, маршруты и автоматическое назначение WAN/LAN недоступны.".to_owned(),
             },
         ];
 
@@ -318,9 +326,8 @@ mod tests {
             catalog.capability("firewall.management").unwrap().state,
             CapabilityState::NotImplemented
         );
-        assert_eq!(
-            catalog.capability("network.discovery").unwrap().state,
-            CapabilityState::NotImplemented
-        );
+        let discovery = catalog.capability("network.interfaces").unwrap();
+        assert_eq!(discovery.state, CapabilityState::Implemented);
+        assert!(discovery.note.contains("явно запущенный агент"));
     }
 }

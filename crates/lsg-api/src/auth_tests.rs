@@ -8,6 +8,15 @@ const HOST: &str = "127.0.0.1:24841";
 const TEST_PASSWORD: &str = "valid-local-test-password-43";
 
 async fn fixture(mode: RunMode, role: Role) -> (Router, SecurityStore, LoginGrant) {
+    fixture_with_discovery(mode, role, false, None).await
+}
+
+async fn fixture_with_discovery(
+    mode: RunMode,
+    role: Role,
+    local_discovery_enabled: bool,
+    ipc_socket: Option<PathBuf>,
+) -> (Router, SecurityStore, LoginGrant) {
     let security = SecurityStore::connect("sqlite::memory:").await.unwrap();
     security
         .initialize_admin("owner", TEST_PASSWORD)
@@ -35,8 +44,9 @@ async fn fixture(mode: RunMode, role: Role) -> (Router, SecurityStore, LoginGran
             mode,
             tls_enabled: false,
             trusted_proxies: HashSet::new(),
-            ipc_socket: None,
+            ipc_socket,
             agent_uid: unsafe { libc::geteuid() },
+            local_discovery_enabled,
         },
         security: security.clone(),
     };
@@ -127,6 +137,90 @@ async fn health_readiness_and_unknown_api_route_keep_their_contract() {
 }
 
 #[tokio::test]
+async fn interface_discovery_is_authenticated_and_uses_network_permission() {
+    let (router, _, _) = fixture(RunMode::Normal, Role::SuperAdmin).await;
+    assert_eq!(
+        send(
+            &router,
+            Method::GET,
+            "/api/v1/network/interfaces",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    for role in [Role::SuperAdmin, Role::NetworkAdmin, Role::SecurityAuditor] {
+        let (router, _, grant) = fixture(RunMode::Normal, role).await;
+        let response = send(
+            &router,
+            Method::GET,
+            "/api/v1/network/interfaces",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{role:?}"
+        );
+        let body = json(response).await;
+        assert_eq!(body["code"], "source_disabled");
+        assert_eq!(body["state"], "source_disabled");
+    }
+
+    for role in [Role::FirewallAdmin, Role::ReadOnly] {
+        let (router, _, grant) = fixture(RunMode::Normal, role).await;
+        let response = send(
+            &router,
+            Method::GET,
+            "/api/v1/network/interfaces/1",
+            Some(&grant.token),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{role:?}");
+        assert_eq!(json(response).await["code"], "permission_denied");
+    }
+}
+
+#[tokio::test]
+async fn missing_discovery_agent_returns_structured_unavailable_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let (router, _, grant) = fixture_with_discovery(
+        RunMode::Normal,
+        Role::NetworkAdmin,
+        true,
+        Some(directory.path().join("agent.sock")),
+    )
+    .await;
+    let response = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/interfaces",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json(response).await;
+    assert_eq!(body["code"], "agent_unavailable");
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["retryable"], true);
+}
+
+#[tokio::test]
 async fn auth_is_required_before_configuration_and_unknown_permission_is_default_deny() {
     let (router, _, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
     assert_eq!(
@@ -211,6 +305,7 @@ async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
             trusted_proxies: HashSet::new(),
             ipc_socket: None,
             agent_uid: unsafe { libc::geteuid() },
+            local_discovery_enabled: false,
         },
         security,
     };
@@ -654,6 +749,7 @@ async fn ipc_api_uses_typed_protocol_and_checks_agent_peer_uid() {
             trusted_proxies: HashSet::new(),
             ipc_socket: Some(socket),
             agent_uid: unsafe { libc::geteuid() },
+            local_discovery_enabled: false,
         },
         security,
     };

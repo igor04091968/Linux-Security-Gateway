@@ -1,35 +1,39 @@
-# Спецификация локального IPC TASK-002
+# Локальный IPC TASK-002 / TASK-003.1
 
-Прототип `lsg-api` ↔ `lsg-agent` использует Unix Domain Socket и JSON-протокол версии `1`.
+Протокол `lsg-api` ↔ `lsg-agent` использует Unix Domain Socket и версию `2`. Несовместимая версия отвергается. Протокол остаётся локальным непривилегированным прототипом; для systemd с разными UID нужна отдельная модель service accounts и прав socket.
 
-## Транспорт
+## Транспорт и проверка peer
 
-- Один кадр начинается с беззнаковой длины `u32` в network byte order, затем идут ровно эти байты JSON.
-- Максимальный размер кадра — 16 KiB. Пустой и превышающий лимит кадр отвергается до выделения буфера тела.
-- Клиент и агент имеют двухсекундный timeout.
-- Каталог сокета должен принадлежать UID агента и иметь права не шире `0700`; socket — `0600`.
-- Клиент проверяет тип файла, владельца, права и UID peer из `SO_PEERCRED`. Агент проверяет UID peer до чтения запроса.
+- Кадр: `u32` длина в network byte order и ровно указанное количество JSON bytes.
+- Максимум кадра — 256 KiB; нулевые и превышающие размер кадры отвергаются до чтения тела.
+- Timeout IPC — 15 секунд.
+- Каталог socket принадлежит агенту, права не шире `0700`; socket — `0600`.
+- API проверяет тип файла, владельца, права и UID peer из `SO_PEERCRED`. Agent проверяет, что UID peer совпадает с UID владельца socket и с UID агента, до чтения запроса.
+- `protocol_version`, `request_id` и фиксированный enum `command` обязательны. Неизвестные поля, команды и нулевой `ifindex` отклоняются.
 
-## Сообщения
+## Команды
 
-Запрос:
+Служебные команды: `ping`, `version`, `capabilities`, `self_test`.
+
+Read-only discovery команды доступны лишь после явного запуска `lsg-agent --listen <private-socket-path> --readonly-interface-discovery`:
+
+- `list_interfaces` → только RTM_GETLINK и RTM_GETADDR;
+- `get_interface { ifindex }` → link/address snapshot и typed projection выбранного интерфейса;
+- `list_interface_addresses { ifindex }` → адреса указанного интерфейса;
+- `get_interface_statistics { ifindex }` → статистика указанного интерфейса.
+
+Команд для сетевой записи, shell, произвольных Netlink messages, nftables или чтения conntrack нет. API не принимает аргументы, позволяющие выбрать Netlink family или message type.
+
+Пример запроса версии протокола 2:
 
 ```json
-{"protocol_version":1,"request_id":"lsg-ipc-1","command":"ping"}
+{"protocol_version":2,"request_id":"lsg-ipc-1","command":"list_interfaces"}
 ```
 
-`command` — только `ping`, `version`, `capabilities` или `self_test`. Дополнительные JSON-поля, неизвестные команды, пустой/слишком длинный request ID, несовместимая версия, повреждённый JSON и слишком большой кадр отклоняются.
+Успешный discovery ответ содержит `status=discovery`, компонент и версию агента, а также `AgentNetworkResponse` со snapshot metadata и typed интерфейсами. Ошибки имеют только фиксированный код: например `discovery_disabled`, `permission_denied`, `snapshot_incomplete`, `netlink_error` или `interface_not_found`. Необработанное сообщение/ошибка не превращается в пустой список.
 
-Успешный ответ:
+## Ограничения и доказательства
 
-```json
-{"protocol_version":1,"request_id":"lsg-ipc-1","result":{"status":"ok","component":"lsg-agent","version":"0.2.0","capabilities":["ping"],"self_test":"not_requested"}}
-```
+Netlink dependency находится только в `lsg-agent`; API отправляет typed IPC команды, frontend читает только REST DTO. Discovery отдельно выключен в API и агенте, его флаги не включаются автоматически. Agent не запускается автоматически.
 
-Ошибка протокола представляется фиксированным `result.status = "error"` и кодом без произвольного диагностического текста. Клиент сверяет версию и `request_id`.
-
-## Границы прототипа
-
-Web API не принимает от клиента путь, командную строку, shell payload или байты Netlink. IPC-команды фиксированы в enum. Агент непривилегированный и не читает системную сетевую конфигурацию. Listener не стартует автоматически.
-
-Проверен локальный round-trip при одном тестовом UID. Логика отвергает ожидаемый UID, не совпадающий с владельцем socket/peer, но запуск отдельного UID не выполнялся. API и агент в прототипе должны работать под одним UID, поэтому процессная граница пока не изолирует их от другого процесса того же пользователя. Перед продуктивным разносом служб нужно согласовать отдельные системные учётные записи, группу сокета и минимальные права.
+Офлайн-тесты проверяют сериализацию allowlist-команд, запрет неизвестных команд/версий/полей, неверного `ifindex`, oversized/malformed frames и peer UID predicate. Runtime discovery проверяется отдельно в локальном namespace без root/capabilities. Проверка между разными OS UID, systemd sandboxing и production IPC isolation не подтверждены.

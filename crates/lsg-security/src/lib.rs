@@ -79,6 +79,7 @@ impl Role {
             Self::SuperAdmin => &[
                 ConfigView,
                 DiagnosticsView,
+                NetworkView,
                 DraftCreate,
                 ConfigEdit,
                 ConfigValidate,
@@ -109,6 +110,7 @@ impl Role {
             Self::NetworkAdmin => &[
                 ConfigView,
                 DiagnosticsView,
+                NetworkView,
                 DraftCreate,
                 ConfigEdit,
                 ConfigValidate,
@@ -119,6 +121,7 @@ impl Role {
             Self::SecurityAuditor => &[
                 ConfigView,
                 DiagnosticsView,
+                NetworkView,
                 RolesView,
                 AuditView,
                 AuthLogsView,
@@ -133,6 +136,7 @@ impl Role {
 pub enum Permission {
     ConfigView,
     DiagnosticsView,
+    NetworkView,
     DraftCreate,
     ConfigEdit,
     ConfigValidate,
@@ -152,9 +156,10 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::ConfigView,
         Self::DiagnosticsView,
+        Self::NetworkView,
         Self::DraftCreate,
         Self::ConfigEdit,
         Self::ConfigValidate,
@@ -177,6 +182,7 @@ impl Permission {
         match self {
             Self::ConfigView => "config.view",
             Self::DiagnosticsView => "diagnostics.view",
+            Self::NetworkView => "network.interfaces.view",
             Self::DraftCreate => "config.draft.create",
             Self::ConfigEdit => "config.edit",
             Self::ConfigValidate => "config.validate",
@@ -1183,7 +1189,7 @@ mod tests {
 
     #[test]
     fn role_permission_matrix_defaults_to_no_unknown_permission() {
-        assert_eq!(Permission::ALL.len(), 18);
+        assert_eq!(Permission::ALL.len(), 19);
         for role in Role::ALL {
             assert!(role.permissions().len() <= Permission::ALL.len());
         }

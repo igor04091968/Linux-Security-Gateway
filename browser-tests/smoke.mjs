@@ -75,8 +75,58 @@ async function take(page, name) {
   await page.screenshot({ path: path.join(evidence, name) });
 }
 
+function syntheticNetworkSnapshot() {
+  const address = (family, value, prefix_length) => ({
+    family, address: value, prefix_length, scope: 'universe', flags: [], raw_flags: 0,
+    opaque_attributes: [],
+  });
+  const statistics = {
+    rx_bytes: 5_000_000_123, tx_bytes: 6_000_000_456,
+    rx_packets: 9_000_000_001, tx_packets: 10,
+    rx_errors: 0, tx_errors: 0, rx_dropped: 0, tx_dropped: 0, source_width_bits: 64,
+  };
+  const base = (ifindex, name, kind) => ({
+    ifindex, name, alias: `synthetic ${name}`, kind, kernel_kind: kind,
+    administrative_state: 'up', operational_state: 'up', carrier: true,
+    mac_address: '02:00:00:00:00:01', mtu: 1500,
+    master_ifindex: null, master_name: null, parent_ifindex: null, parent_name: null,
+    vlan_id: null, vlan_protocol: null, bridge_membership: null, bond_mode: null,
+    addresses: [], statistics, opaque_attributes: [],
+  });
+  const physical = base(2, 'eth-fixture', 'physical_ethernet');
+  physical.addresses = [address('ipv4', '192.0.2.10', 24), address('ipv6', '2001:db8::10', 64)];
+  const vlan = base(42, 'vlan-fixture', 'vlan');
+  vlan.parent_ifindex = 2;
+  vlan.parent_name = physical.name;
+  vlan.vlan_id = 42;
+  vlan.vlan_protocol = '802.1Q';
+  vlan.addresses = [address('ipv4', '198.51.100.42', 24)];
+  vlan.opaque_attributes = [{ scope: 'link', kind: 65000, order: 4, encoded_hex: '0800e8fd01020304' }];
+  const bridge = base(70, 'bridge-fixture', 'bridge');
+  const tunnel = base(90, 'wg-fixture', 'wireguard');
+  tunnel.master_ifindex = 70;
+  tunnel.master_name = bridge.name;
+  tunnel.bridge_membership = bridge.name;
+  tunnel.addresses = [address('ipv6', '2001:db8:1::90', 64)];
+  return {
+    kind: 'interfaces',
+    snapshot: {
+      snapshot_id: 'fixture-0031-001', timestamp_utc: '2026-12-20T12:00:00.000000000Z',
+      namespace: null, source: 'test_fixture', state: 'complete', stale: false,
+      capabilities: [], error: null,
+    },
+    interfaces: [
+      { ...base(1, 'lo-fixture', 'loopback'), addresses: [address('ipv4', '127.0.0.1', 8), address('ipv6', '::1', 128)] },
+      physical, vlan, bridge, tunnel,
+    ],
+  };
+}
+
 async function ensureLogin(page, base, username = testUsername, password = activePassword) {
   await page.goto(base, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() =>
+    Boolean(document.querySelector('#login-username') || document.querySelector('.identity-indicator')),
+  );
   if (await page.locator('#login-username').count()) {
     await page.locator('#login-username').fill(username);
     await page.locator('#login-password').fill(password);
@@ -90,14 +140,36 @@ async function ensureLogin(page, base, username = testUsername, password = activ
 try {
   const page = await context.newPage();
   const pageErrors = [];
+  let showSyntheticNetwork = false;
+  let failNetworkRequest = false;
+  await page.route(`${normalBase}/api/v1/network/interfaces`, async route => {
+    if (failNetworkRequest) {
+      await route.abort();
+    } else if (showSyntheticNetwork) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(syntheticNetworkSnapshot()),
+      });
+    } else {
+      await route.continue();
+    }
+  });
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('console', message => {
-    // Chromium reports the intentionally unauthenticated /auth/me 401 as a
-    // resource error even though it is the expected anonymous-session flow.
+    // Chromium reports expected HTTP status responses from the UI as console
+    // errors: anonymous /auth/me (401) and disabled local discovery (503).
     const expectedAnonymousAuth =
       message.type() === 'error' &&
       /^Failed to load resource: the server responded with a status of 401\b/.test(message.text());
-    if (message.type() === 'error' && !expectedAnonymousAuth) {
+    const expectedDisabledSource =
+      message.type() === 'error' &&
+      /^Failed to load resource: the server responded with a status of 503\b/.test(message.text());
+    const expectedDiscoveryTransportFailure =
+      failNetworkRequest && message.type() === 'error' &&
+      /^Failed to load resource: net::ERR_FAILED/.test(message.text());
+    if (message.type() === 'error' && !expectedAnonymousAuth && !expectedDisabledSource &&
+        !expectedDiscoveryTransportFailure) {
       pageErrors.push(message.text());
     }
   });
@@ -123,7 +195,11 @@ try {
 
   // Обычный режим: состояния процесса доступны, сетевой источник явно отключён.
   assert.equal(await page.locator('.demo-badge').count(), 0);
-  await page.getByText('Сбор данных о сетевых интерфейсах и правилах отключён.', { exact: false }).waitFor();
+  await page.getByText('Интерфейсы показываются только при явном включении LOCAL READ-ONLY.', { exact: false }).waitFor();
+  const disabledInterfaces = await page.request.get(`${normalBase}/api/v1/network/interfaces`);
+  assert.equal(disabledInterfaces.status(), 503);
+  assert.equal((await disabledInterfaces.json()).code, 'source_disabled');
+  await page.getByText('LOCAL READ-ONLY выключен', { exact: false }).waitFor();
   const normalHealth = await page.request.get(`${normalBase}/healthz`);
   assert.equal(normalHealth.status(), 200);
   assert.equal((await normalHealth.json()).status, 'ok');
@@ -142,6 +218,8 @@ try {
   await page.getByText('Источник данных отключён', { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(normalBase, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Готово', { exact: true }).waitFor();
+  await page.getByText('LOCAL READ-ONLY выключен', { exact: false }).waitFor();
   await take(page, 'task001-dashboard-normal-390x844.png');
   await noHorizontalOverflow(page, 'обычный dashboard 390x844');
 
@@ -189,9 +267,23 @@ try {
   viewerRow = page.getByRole('row').filter({ hasText: 'viewer-browser' });
   await viewerRow.getByLabel('Назначить роль').selectOption('security_auditor');
   await waitForUserRole('security_auditor');
-  viewerRow = page.getByRole('row').filter({ hasText: 'viewer-browser' });
-  await viewerRow.getByLabel('Назначить роль').selectOption('read_only');
-  await waitForUserRole('read_only');
+  // Reset the test account through the same protected API so the following
+  // independent browser context always starts with the intended ReadOnly role.
+  const ownerAuth = await (await page.request.get(`${normalBase}/api/v1/auth/me`)).json();
+  const viewerRecord = (await (await page.request.get(`${normalBase}/api/v1/users`)).json()).users
+    .find(user => user.username === 'viewer-browser');
+  assert.ok(viewerRecord);
+  const resetRole = await page.request.patch(`${normalBase}/api/v1/users/${viewerRecord.user_id}`, {
+    data: { role: 'read_only' },
+    headers: { 'x-csrf-token': ownerAuth.csrf_token, origin: normalBase },
+  });
+  assert.equal(resetRole.status(), 200);
+  assert.equal((await resetRole.json()).role, 'read_only');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => {
+    const row = [...document.querySelectorAll('tr')].find(item => item.textContent.includes('viewer-browser'));
+    return row?.querySelector('select[aria-label="Назначить роль"]')?.value === 'read_only';
+  });
   await page.locator('#new-username').fill('');
   await page.locator('#new-password').fill('');
 
@@ -204,6 +296,8 @@ try {
   await viewerPage.getByRole('heading', { name: 'Доступ запрещён' }).waitFor();
   assert.equal(await viewerPage.locator('#new-username').count(), 0);
   assert.equal((await viewerPage.request.get(`${normalBase}/api/v1/users`)).status(), 403);
+  assert.equal((await viewerPage.request.get(`${normalBase}/api/v1/network/interfaces/1`)).status(), 403,
+    'ReadOnly cannot access network discovery through the REST API');
   const auditResponse = await viewerPage.request.get(`${normalBase}/api/v1/audit`);
   assert.equal(auditResponse.status(), 403, `ReadOnly audit access denied; current role=${viewerMe.user.role}`);
   const ownerUsers = await (await page.request.get(`${normalBase}/api/v1/users`)).json();
@@ -265,6 +359,56 @@ try {
   await page.locator('#login-password').fill(activePassword);
   await page.getByRole('button', { name: 'Войти' }).click();
   await page.locator('.identity-indicator').waitFor();
+
+  // Synthetic browser fixtures exercise the UI without exposing local network data.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  showSyntheticNetwork = true;
+  await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
+  await page.getByText('vlan-fixture', { exact: true }).waitFor();
+  await take(page, 'task0031-interfaces-status-1440x900.png');
+  await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');
+  const vlanRow = page.getByRole('row').filter({ hasText: 'vlan-fixture' });
+  assert.equal(await vlanRow.locator('small').evaluate(element => getComputedStyle(element).display), 'block');
+  await vlanRow.getByRole('button', { name: 'Подробности интерфейса vlan-fixture' }).click();
+  const vlanDetails = page.locator('.interface-details');
+  await vlanDetails.waitFor();
+  assert.match(await vlanDetails.innerText(), /198\.51\.100\.42\/24/);
+  assert.match(await vlanDetails.innerText(), /5000000123/);
+  await vlanDetails.locator('.opaque-attributes summary').click();
+  assert.match(await vlanDetails.innerText(), /0800e8fd01020304/);
+  await take(page, 'task0031-interface-details-1440x900.png');
+  await page.goto(`${normalBase}/interfaces/vlans`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('vlan-fixture', { exact: true }).waitFor();
+  await page.goto(`${normalBase}/interfaces/bridges`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('bridge-fixture', { exact: true }).waitFor();
+  await page.goto(`${normalBase}/interfaces/bonds`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Интерфейсы этого типа не обнаружены.', { exact: true }).waitFor();
+  await page.goto(normalBase, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Готово', { exact: true }).waitFor();
+  await page.getByText('5 интерфейсов', { exact: false }).waitFor();
+  await take(page, 'task0031-dashboard-interfaces-1440x900.png');
+  await noHorizontalOverflow(page, 'synthetic interfaces dashboard 1440x900');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('vlan-fixture', { exact: true }).waitFor();
+  await noHorizontalOverflow(page, 'synthetic interfaces 390x844');
+  await take(page, 'task0031-interfaces-status-390x844.png');
+  await page.goto(normalBase, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Готово', { exact: true }).waitFor();
+  await page.getByText('5 интерфейсов', { exact: false }).waitFor();
+  await noHorizontalOverflow(page, 'synthetic interfaces dashboard 390x844');
+  await take(page, 'task0031-dashboard-interfaces-390x844.png');
+  await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
+  failNetworkRequest = true;
+  await page.getByRole('button', { name: 'Обновить' }).click();
+  await page.getByRole('alert').getByText('Источник недоступен.', { exact: true }).waitFor();
+  assert.equal(await page.locator('.demo-badge').count(), 0);
+  failNetworkRequest = false;
+  await page.getByRole('button', { name: 'Повторить' }).click();
+  await page.getByText('vlan-fixture', { exact: true }).waitFor();
+  showSyntheticNetwork = false;
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Неизвестный API route остаётся JSON 404.
   const unknown = await page.request.get(`${normalBase}/api/v1/not-a-route`);
@@ -421,7 +565,12 @@ try {
     const expectedAnonymousAuth =
       message.type() === 'error' &&
       /^Failed to load resource: the server responded with a status of 401\b/.test(message.text());
-    if (message.type() === 'error' && !expectedAnonymousAuth) tlsErrors.push(message.text());
+    const expectedDisabledSource =
+      message.type() === 'error' &&
+      /^Failed to load resource: the server responded with a status of 503\b/.test(message.text());
+    if (message.type() === 'error' && !expectedAnonymousAuth && !expectedDisabledSource) {
+      tlsErrors.push(message.text());
+    }
   });
   await ensureLogin(tlsPage, tlsBase, testUsername, activePassword);
   const tlsHealth = await tlsPage.request.get(`${tlsBase}/healthz`);

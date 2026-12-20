@@ -4,11 +4,18 @@ use serde::{Deserialize, Serialize};
 
 mod catalog;
 mod health;
+mod network;
 mod rules;
 mod version;
 
 pub use catalog::{Capability, CapabilityState, NavigationCatalog, NavigationSection, Page};
 pub use health::{HealthReport, ReadinessReport};
+pub use network::{
+    AgentNetworkResponse, DiscoveryCapability, DiscoveryErrorInfo, DiscoverySource, DiscoveryState,
+    InterfaceAddress, InterfaceKind, InterfaceState, InterfaceStatistics, NetworkApiError,
+    NetworkInterface, NetworkNamespaceIdentity, NetworkSnapshot, OpaqueAttribute,
+    SnapshotCapabilityState,
+};
 pub use rules::{
     ChainMetadata, Editability, ExpressionView, RuleAction, RuleDataState, RuleRecord,
     RulesResponse,

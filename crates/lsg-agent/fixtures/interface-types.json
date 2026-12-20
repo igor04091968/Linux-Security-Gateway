@@ -1,0 +1,16 @@
+[
+  {"name":"eth-fixture","link_type":1,"kernel_kind":null,"expected_kind":"physical_ethernet","tun_type":null},
+  {"name":"lo-fixture","link_type":772,"kernel_kind":null,"expected_kind":"loopback","tun_type":null},
+  {"name":"vlan-fixture","link_type":1,"kernel_kind":"vlan","expected_kind":"vlan","tun_type":null},
+  {"name":"bridge-fixture","link_type":1,"kernel_kind":"bridge","expected_kind":"bridge","tun_type":null},
+  {"name":"bond-fixture","link_type":1,"kernel_kind":"bond","expected_kind":"bond","tun_type":null},
+  {"name":"veth-fixture","link_type":1,"kernel_kind":"veth","expected_kind":"veth","tun_type":null},
+  {"name":"dummy-fixture","link_type":1,"kernel_kind":"dummy","expected_kind":"dummy","tun_type":null},
+  {"name":"tun-fixture","link_type":1,"kernel_kind":"tun","expected_kind":"tun","tun_type":1},
+  {"name":"tap-fixture","link_type":1,"kernel_kind":"tun","expected_kind":"tap","tun_type":2},
+  {"name":"wireguard-fixture","link_type":1,"kernel_kind":"wireguard","expected_kind":"wireguard","tun_type":null},
+  {"name":"gre-fixture","link_type":1,"kernel_kind":"gre","expected_kind":"gre","tun_type":null},
+  {"name":"vxlan-fixture","link_type":1,"kernel_kind":"vxlan","expected_kind":"vxlan","tun_type":null},
+  {"name":"vrf-fixture","link_type":1,"kernel_kind":"vrf","expected_kind":"vrf","tun_type":null},
+  {"name":"future-fixture","link_type":999,"kernel_kind":"unknown","expected_kind":"unknown","tun_type":null}
+]

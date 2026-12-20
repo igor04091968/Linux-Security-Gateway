@@ -1,8 +1,10 @@
 use gloo_net::http::Request;
+use gloo_timers::future::TimeoutFuture;
 use leptos::{ev, prelude::*, task::spawn_local};
 use lsg_core::{
-    CapabilityState, HealthReport, NavigationCatalog, ReadinessReport, RuleDataState, RuleRecord,
-    RulesResponse, RunMode, VersionReport,
+    AgentNetworkResponse, CapabilityState, DiscoverySource, DiscoveryState, HealthReport,
+    InterfaceKind, InterfaceState, NavigationCatalog, NetworkApiError, NetworkInterface,
+    ReadinessReport, RuleDataState, RuleRecord, RulesResponse, RunMode, VersionReport,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::JsCast;
@@ -105,6 +107,23 @@ async fn get_json<T: DeserializeOwned>(path: &str) -> Result<T, String> {
         .json()
         .await
         .map_err(|_| "API вернул некорректный JSON".to_owned())
+}
+
+async fn get_network_response() -> Result<AgentNetworkResponse, String> {
+    let response = Request::get("/api/v1/network/interfaces")
+        .send()
+        .await
+        .map_err(|_| "API недоступен; проверьте подключение и повторите запрос.".to_owned())?;
+    if !response.ok() {
+        if let Ok(problem) = response.json::<NetworkApiError>().await {
+            return Err(format!("{} [{}]", problem.message, problem.code));
+        }
+        return Err(format!("API вернул HTTP {}", response.status()));
+    }
+    response
+        .json()
+        .await
+        .map_err(|_| "API вернул некорректный ответ интерфейсов.".to_owned())
 }
 
 async fn post_json<T: DeserializeOwned, B: Serialize>(
@@ -441,6 +460,11 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
             {if has_page_permission(&path, &auth.permissions) {
                 match path.as_str() {
                 "/firewall/rules" => view! { <RulesPage/> }.into_any(),
+                "/interfaces/assignments" => view! { <NetworkPage category="all".to_owned() /> }.into_any(),
+                "/interfaces/vlans" => view! { <NetworkPage category="vlan".to_owned() /> }.into_any(),
+                "/interfaces/bridges" => view! { <NetworkPage category="bridge".to_owned() /> }.into_any(),
+                "/interfaces/bonds" => view! { <NetworkPage category="bond".to_owned() /> }.into_any(),
+                "/status/interfaces" => view! { <NetworkPage category="status".to_owned() /> }.into_any(),
                 "/" | "/status/system" | "/help/about" => view! { <Dashboard catalog=catalog /> }.into_any(),
                 "/system/user-manager" => view! { <UserManagerPage auth=auth.clone() /> }.into_any(),
                 "/system/groups" => view! { <RolesPage /> }.into_any(),
@@ -453,7 +477,7 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
             } else {
                 view! { <AccessDeniedPage/> }.into_any()
             }}
-            <footer class="footer">"LSG 0.2.0 · защищённая локальная сессия · сбор сетевых данных отключён"</footer>
+            <footer class="footer">"LSG 0.3.0 · защищённая локальная сессия · discovery только read-only и по явному запуску"</footer>
         </main>
     }
 }
@@ -461,6 +485,11 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
 fn has_page_permission(path: &str, permissions: &[String]) -> bool {
     let required = match path {
         "/system/user-manager" => Some("users.view"),
+        "/interfaces/assignments"
+        | "/interfaces/vlans"
+        | "/interfaces/bridges"
+        | "/interfaces/bonds"
+        | "/status/interfaces" => Some("network.interfaces.view"),
         "/system/groups" => Some("roles.view"),
         "/status/authentication-logs" => Some("auth_logs.view"),
         "/status/audit-logs" => Some("audit.view"),
@@ -488,6 +517,11 @@ fn route_breadcrumb(path: &str) -> String {
         "/system/general" => "System / General Setup".to_owned(),
         "/status/authentication-logs" => "Status / Authentication Logs".to_owned(),
         "/status/audit-logs" => "Status / Audit Logs".to_owned(),
+        "/interfaces/assignments" => "Interfaces / Assignments".to_owned(),
+        "/interfaces/vlans" => "Interfaces / VLANs".to_owned(),
+        "/interfaces/bridges" => "Interfaces / Bridges".to_owned(),
+        "/interfaces/bonds" => "Interfaces / Bonds".to_owned(),
+        "/status/interfaces" => "Status / Interfaces".to_owned(),
         "/status/system" => "Status / System".to_owned(),
         "/help/about" => "Help / About LSG".to_owned(),
         "/" => "Dashboard".to_owned(),
@@ -782,9 +816,10 @@ fn Dashboard(catalog: RwSignal<Option<NavigationCatalog>>) -> impl IntoView {
             </section>
             <section class="panel">
                 <h2>"Сетевые данные"</h2>
-                <p class="notice info">"Сбор данных о сетевых интерфейсах и правилах отключён. Сетевое состояние ядра не читалось."</p>
-                <p class="muted">"Синтетические правила доступны только при явном запуске с LSG_DEMO=1."</p>
+                <p class="notice info">"Интерфейсы показываются только при явном включении LOCAL READ-ONLY. LSG не назначает WAN/LAN и не меняет сетевые параметры."</p>
+                <p class="muted">"Синтетические правила доступны только при явном запуске с LSG_DEMO=1. Данные интерфейсов в обычном режиме не подменяются тестовыми."</p>
             </section>
+            <NetworkDashboardWidget/>
             <section class="panel capabilities-panel">
                 <h2>"Доступность модулей"</h2>
                 {move || catalog.get().map(|value| {
@@ -979,6 +1014,377 @@ fn RulesPage() -> impl IntoView {
                 </section>
             </div>
         </Show>
+    }
+}
+
+#[component]
+fn NetworkDashboardWidget() -> impl IntoView {
+    let result = RwSignal::new(None::<AgentNetworkResponse>);
+    let error = RwSignal::new(None::<String>);
+    let loading = RwSignal::new(true);
+    let refresh = move || {
+        loading.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match get_network_response().await {
+                Ok(value) => result.set(Some(value)),
+                Err(problem) => error.set(Some(problem)),
+            }
+            loading.set(false);
+        });
+    };
+    refresh();
+    view! {
+        <section class="panel network-widget">
+            <div class="panel-heading-row">
+                <h2>"Interfaces"</h2>
+                <a class="button secondary" href="/status/interfaces">"Открыть состояние"</a>
+            </div>
+            <Show when=move || loading.get()><p role="status">"Загрузка интерфейсов…"</p></Show>
+            <Show when=move || error.get().is_some()>
+                <div class="notice info" role="status">
+                    <span>{move || error.get().unwrap_or_default()}</span>
+                    <button class="button secondary" on:click=move |_| refresh()>"Повторить"</button>
+                </div>
+            </Show>
+            {move || result.get().map(|value| match value {
+                AgentNetworkResponse::Interfaces { snapshot, interfaces } => {
+                    let source = discovery_source_label(snapshot.source, snapshot.state);
+                    let count = interfaces.len();
+                    let up = interfaces.iter().filter(|interface| interface.administrative_state == InterfaceState::Up).count();
+                    view! {
+                        <div class="network-widget-data">
+                            <span class="capability-state available">{source}</span>
+                            <strong>{format!("{count} интерфейсов · {up} административно UP")}</strong>
+                            <span class="muted">{format!("Снимок {} · {}", snapshot.snapshot_id, snapshot.timestamp_utc)}</span>
+                        </div>
+                    }.into_any()
+                }
+                _ => view! { <p class="notice error" role="alert">"Ответ агента не содержит списка интерфейсов."</p> }.into_any()
+            })}
+        </section>
+    }
+}
+
+#[component]
+fn NetworkPage(category: String) -> impl IntoView {
+    let result = RwSignal::new(None::<AgentNetworkResponse>);
+    let loading = RwSignal::new(true);
+    let error = RwSignal::new(None::<String>);
+    let selected = RwSignal::new(None::<u32>);
+    let refresh_interval = RwSignal::new(0u32);
+    let seconds_since_update = RwSignal::new(0u32);
+    let alive = RwSignal::new(true);
+    on_cleanup(move || alive.set(false));
+
+    let refresh = move || {
+        loading.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match get_network_response().await {
+                Ok(value) => {
+                    result.set(Some(value));
+                    seconds_since_update.set(0);
+                }
+                Err(problem) => {
+                    result.set(None);
+                    error.set(Some(problem));
+                }
+            }
+            loading.set(false);
+        });
+    };
+    refresh();
+
+    {
+        let active = alive;
+        spawn_local(async move {
+            while active.get_untracked() {
+                TimeoutFuture::new(1000).await;
+                if result.get_untracked().is_some() {
+                    seconds_since_update.update(|value| *value = value.saturating_add(1));
+                }
+            }
+        });
+    }
+    {
+        let active = alive;
+        let poll = refresh;
+        spawn_local(async move {
+            while active.get_untracked() {
+                let seconds = refresh_interval.get_untracked();
+                TimeoutFuture::new(if seconds == 0 { 500 } else { seconds * 1000 }).await;
+                if active.get_untracked() && seconds > 0 {
+                    poll();
+                }
+            }
+        });
+    }
+
+    let filter_category = category.clone();
+    let rows = Memo::new(move |_| {
+        result.with(|value| match value {
+            Some(AgentNetworkResponse::Interfaces { interfaces, .. }) => interfaces
+                .iter()
+                .filter(|&interface| match filter_category.as_str() {
+                    "vlan" => interface.kind == InterfaceKind::Vlan,
+                    "bridge" => interface.kind == InterfaceKind::Bridge,
+                    "bond" => interface.kind == InterfaceKind::Bond,
+                    _ => true,
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        })
+    });
+    let page_title = match category.as_str() {
+        "vlan" => "VLANs",
+        "bridge" => "Bridges",
+        "bond" => "Bonds",
+        "status" => "Interfaces",
+        _ => "Assignments",
+    };
+    let section = if category == "status" {
+        "STATUS"
+    } else {
+        "INTERFACES"
+    };
+
+    view! {
+        <div class="page-heading">
+            <div><p class="eyebrow">{section}</p><h1>{page_title}</h1></div>
+            <span class="page-status">"READ-ONLY"</span>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Страницы интерфейсов">
+            <a class=if category == "all" { "tab active" } else { "tab" } href="/interfaces/assignments">"Assignments"</a>
+            <a class=if category == "vlan" { "tab active" } else { "tab" } href="/interfaces/vlans">"VLANs"</a>
+            <a class=if category == "bridge" { "tab active" } else { "tab" } href="/interfaces/bridges">"Bridges"</a>
+            <a class=if category == "bond" { "tab active" } else { "tab" } href="/interfaces/bonds">"Bonds"</a>
+            <a class=if category == "status" { "tab active" } else { "tab" } href="/status/interfaces">"Status"</a>
+        </div>
+        <section class="panel">
+            <div class="panel-heading-row">
+                <div>
+                    <h2>"Состояние интерфейсов"</h2>
+                    <p class="muted">"Источником может быть только явно включённый lsg-agent и NETLINK_ROUTE. WAN/LAN автоматически не назначаются."</p>
+                </div>
+                <div class="network-controls">
+                    <label for="interface-refresh">"Обновление"</label>
+                    <select id="interface-refresh" on:change=move |event| {
+                        refresh_interval.set(event_target_value(&event).parse::<u32>().unwrap_or(0));
+                    }>
+                        <option value="0" selected>"Вручную"</option>
+                        <option value="5">"5 секунд"</option>
+                        <option value="15">"15 секунд"</option>
+                        <option value="60">"60 секунд"</option>
+                    </select>
+                    <button class="button secondary" on:click=move |_| refresh()>"Обновить"</button>
+                </div>
+            </div>
+            <Show when=move || loading.get()><p role="status">"Загрузка данных интерфейсов…"</p></Show>
+            <Show when=move || error.get().is_some()>
+                <div class="notice error" role="alert">
+                    <strong>"Источник недоступен."</strong>
+                    <span>{move || error.get().unwrap_or_default()}</span>
+                    <button class="button secondary" on:click=move |_| refresh()>"Повторить"</button>
+                </div>
+            </Show>
+            {move || result.get().and_then(|value| match value {
+                AgentNetworkResponse::Interfaces { snapshot, .. } => Some(view! {
+                    <div class="network-source-strip" role="status">
+                        <strong class=if snapshot.state == DiscoveryState::Partial { "capability-state unavailable" } else { "capability-state available" }>
+                            {discovery_source_label(snapshot.source, snapshot.state)}
+                        </strong>
+                        <span>{format!("Снимок {} · {}", snapshot.snapshot_id, snapshot.timestamp_utc)}</span>
+                        <span class="stale-indicator" class:stale=move || { snapshot.stale || seconds_since_update.get() >= 60 }>
+                            {if snapshot.stale || seconds_since_update.get() >= 60 { "ДАННЫЕ УСТАРЕЛИ" } else { "Данные актуальны" }}
+                        </span>
+                        <span class="muted">{format!("{} с после обновления", seconds_since_update.get())}</span>
+                    </div>
+                }.into_any()),
+                _ => None,
+            })}
+            <Show when=move || error.get().is_none() && result.get().is_some() && rows.get().is_empty() && !loading.get()>
+                <p class="empty-state" role="status">"Интерфейсы этого типа не обнаружены."</p>
+            </Show>
+            <Show when=move || !rows.get().is_empty()>
+                <div class="table-scroll">
+                    <table class="compact-table network-table">
+                        <thead><tr>
+                            <th>"ifindex"</th><th>"Интерфейс"</th><th>"Тип"</th><th>"Admin / Oper"</th>
+                            <th>"Carrier"</th><th>"MAC"</th><th>"MTU"</th><th>"IPv4 / IPv6"</th><th>"Связи"</th><th>"Детали"</th>
+                        </tr></thead>
+                        <tbody>
+                    <For each=move || rows.get() key=|interface| interface.ifindex children=move |interface| {
+                                let selected_index = interface.ifindex;
+                                let addresses = address_summary(&interface);
+                                let relations = relation_summary(&interface);
+                                let state = format!("{} / {}", state_label(interface.administrative_state), interface.operational_state.clone().unwrap_or_else(|| "UNKNOWN".into()));
+                                let kind = interface_kind_label(interface.kind);
+                                let mac = interface.mac_address.clone().unwrap_or_else(|| "—".into());
+                                let mtu = interface.mtu.map(|value| value.to_string()).unwrap_or_else(|| "—".into());
+                                let name = interface.name.clone().unwrap_or_else(|| format!("unknown-{}", interface.ifindex));
+                                view! {
+                                    <tr>
+                                        <td>{interface.ifindex}</td><td><strong>{name}</strong><small>{interface.alias.clone().unwrap_or_default()}</small></td>
+                                        <td>{kind}</td><td>{state}</td>
+                                        <td>{interface.carrier.map(|value| if value { "YES" } else { "NO" }).unwrap_or("UNKNOWN")}</td>
+                                        <td>{mac}</td><td>{mtu}</td><td>{addresses}</td><td>{relations}</td>
+                                        <td><button class="button secondary" aria-label=format!("Подробности интерфейса {}", interface.name.clone().unwrap_or_default()) on:click=move |_| selected.set(Some(selected_index))>"Открыть"</button></td>
+                                    </tr>
+                                }
+                            } />
+                        </tbody>
+                    </table>
+                </div>
+            </Show>
+        </section>
+        {move || selected.get().and_then(|index| rows.get().into_iter().find(|interface| interface.ifindex == index))
+            .map(|interface| view! { <InterfaceDetails interface /> }.into_any())}
+        <Show when=move || result.get().is_none() && error.get().is_none() && rows.get().is_empty() && !loading.get()>
+            <p class="empty-state" role="status">"Ожидается снимок discovery."</p>
+        </Show>
+    }
+}
+
+#[component]
+fn InterfaceDetails(interface: NetworkInterface) -> impl IntoView {
+    view! {
+        <section class="panel interface-details" aria-label=format!("Подробности интерфейса {}", interface.ifindex)>
+            <div class="panel-heading-row">
+                <div><p class="eyebrow">"INTERFACE DETAILS"</p><h2>{interface.name.clone().unwrap_or_else(|| format!("ifindex {}", interface.ifindex))}</h2></div>
+                <span class="capability-state available">"READ-ONLY"</span>
+            </div>
+            <dl class="interface-detail-grid">
+                <dt>"ifindex"</dt><dd>{interface.ifindex}</dd>
+                <dt>"Alias"</dt><dd>{interface.alias.clone().unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Тип"</dt><dd>{interface_kind_label(interface.kind)}{interface.kernel_kind.as_ref().map(|kind| format!(" · kernel: {kind}")).unwrap_or_default()}</dd>
+                <dt>"Administrative state"</dt><dd>{state_label(interface.administrative_state)}</dd>
+                <dt>"Operational state"</dt><dd>{interface.operational_state.clone().unwrap_or_else(|| "UNKNOWN".into())}</dd>
+                <dt>"Carrier"</dt><dd>{interface.carrier.map(|value| if value { "YES" } else { "NO" }).unwrap_or("UNKNOWN")}</dd>
+                <dt>"MAC"</dt><dd>{interface.mac_address.clone().unwrap_or_else(|| "—".into())}</dd>
+                <dt>"MTU"</dt><dd>{interface.mtu.map(|value| value.to_string()).unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Master"</dt><dd>{interface.master_name.clone().unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Parent"</dt><dd>{interface.parent_name.clone().unwrap_or_else(|| "—".into())}</dd>
+                <dt>"VLAN"</dt><dd>{match interface.vlan_id { Some(id) => format!("{id} · {}", interface.vlan_protocol.as_deref().unwrap_or("protocol unknown")), None => "—".into() }}</dd>
+                <dt>"Bridge membership"</dt><dd>{interface.bridge_membership.clone().unwrap_or_else(|| "—".into())}</dd>
+                <dt>"Bond mode"</dt><dd>{interface.bond_mode.clone().unwrap_or_else(|| "—".into())}</dd>
+            </dl>
+            <h3>"Адреса"</h3>
+            {if interface.addresses.is_empty() {
+                view! { <p class="muted">"Адреса не назначены либо не сообщены ядром."</p> }.into_any()
+            } else {
+                view! { <div class="table-scroll">
+                    <table class="compact-table"><thead><tr><th>"Family"</th><th>"Address / prefix"</th><th>"Scope"</th><th>"Flags"</th></tr></thead>
+                        <tbody>{interface.addresses.iter().map(|address| {
+                            let address_text = format!("{}/{}", address.address, address.prefix_length);
+                            let flags = if address.flags.is_empty() { format!("none · raw {}", address.raw_flags) } else { format!("{} · raw {}", address.flags.join(", "), address.raw_flags) };
+                            view! { <tr><td>{address.family.clone()}</td><td>{address_text}</td><td>{address.scope.clone()}</td><td>{flags}</td></tr> }
+                        }).collect_view()}</tbody>
+                    </table>
+                </div> }.into_any()
+            }}
+            <h3>"Статистика"</h3>
+            {match interface.statistics.as_ref() {
+                Some(stats) => view! {
+                    <dl class="interface-detail-grid">
+                        <dt>"RX bytes"</dt><dd>{format_counter(stats.rx_bytes)}</dd>
+                        <dt>"TX bytes"</dt><dd>{format_counter(stats.tx_bytes)}</dd>
+                        <dt>"RX packets"</dt><dd>{format_counter(stats.rx_packets)}</dd>
+                        <dt>"TX packets"</dt><dd>{format_counter(stats.tx_packets)}</dd>
+                        <dt>"RX errors / dropped"</dt><dd>{format!("{}/{}", format_counter(stats.rx_errors), format_counter(stats.rx_dropped))}</dd>
+                        <dt>"TX errors / dropped"</dt><dd>{format!("{}/{}", format_counter(stats.tx_errors), format_counter(stats.tx_dropped))}</dd>
+                        <dt>"Counter source"</dt><dd>{format!("{}-bit kernel stats", stats.source_width_bits)}</dd>
+                    </dl>
+                }.into_any(),
+                None => view! { <p class="muted">"Счётчики недоступны; отсутствующие значения не заменены нулями."</p> }.into_any(),
+            }}
+            {if interface.opaque_attributes.is_empty() {
+                ().into_any()
+            } else {
+                view! { <details class="opaque-attributes">
+                    <summary>{format!("Непроецируемые атрибуты сохранены: {}", interface.opaque_attributes.len())}</summary>
+                    <div class="table-scroll"><table class="compact-table"><thead><tr><th>"Scope"</th><th>"Kind"</th><th>"Order"</th><th>"Encoded NLA"</th></tr></thead>
+                        <tbody>{interface.opaque_attributes.iter().map(|attribute| view! {
+                            <tr><td>{attribute.scope.clone()}</td><td>{attribute.kind}</td><td>{attribute.order}</td><td class="mono">{attribute.encoded_hex.clone()}</td></tr>
+                        }).collect_view()}</tbody>
+                    </table></div>
+                </details> }.into_any()
+            }}
+            {interface.addresses.iter().flat_map(|address| address.opaque_attributes.iter()).map(|attribute| view! {
+                <p class="muted">{format!("Address NLA {} сохранён в encoded form: {}", attribute.kind, attribute.encoded_hex)}</p>
+            }).collect_view()}
+        </section>
+    }
+}
+
+fn interface_kind_label(kind: InterfaceKind) -> &'static str {
+    match kind {
+        InterfaceKind::PhysicalEthernet => "Physical Ethernet",
+        InterfaceKind::Loopback => "Loopback",
+        InterfaceKind::Vlan => "VLAN 802.1Q",
+        InterfaceKind::Bridge => "Linux Bridge",
+        InterfaceKind::Bond => "Bond",
+        InterfaceKind::Dummy => "Dummy",
+        InterfaceKind::Veth => "Veth",
+        InterfaceKind::Tun => "TUN",
+        InterfaceKind::Tap => "TAP",
+        InterfaceKind::Wireguard => "WireGuard",
+        InterfaceKind::Gre => "GRE",
+        InterfaceKind::Vxlan => "VXLAN",
+        InterfaceKind::Vrf => "VRF",
+        InterfaceKind::Unknown => "Unknown",
+    }
+}
+
+fn state_label(state: InterfaceState) -> &'static str {
+    match state {
+        InterfaceState::Up => "UP",
+        InterfaceState::Down => "DOWN",
+        InterfaceState::Unknown => "UNKNOWN",
+    }
+}
+
+fn address_summary(interface: &NetworkInterface) -> String {
+    if interface.addresses.is_empty() {
+        "—".into()
+    } else {
+        interface
+            .addresses
+            .iter()
+            .map(|address| format!("{}/{}", address.address, address.prefix_length))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn relation_summary(interface: &NetworkInterface) -> String {
+    let mut relation = Vec::new();
+    if let Some(parent) = &interface.parent_name {
+        relation.push(format!("parent {parent}"));
+    }
+    if let Some(master) = &interface.master_name {
+        relation.push(format!("master {master}"));
+    }
+    if relation.is_empty() {
+        "—".into()
+    } else {
+        relation.join(" · ")
+    }
+}
+
+fn format_counter(value: Option<u64>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "—".into())
+}
+
+fn discovery_source_label(source: DiscoverySource, state: DiscoveryState) -> &'static str {
+    match (source, state) {
+        (DiscoverySource::TestFixture, _) => "TEST FIXTURE · синтетические данные",
+        (DiscoverySource::NetlinkRoute, DiscoveryState::Partial) => "LOCAL READ-ONLY · PARTIAL",
+        (DiscoverySource::NetlinkRoute, _) => "LOCAL READ-ONLY · NETLINK_ROUTE",
+        (DiscoverySource::Disabled, _) => "SOURCE DISABLED",
     }
 }
 

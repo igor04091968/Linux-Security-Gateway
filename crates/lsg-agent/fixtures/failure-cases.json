@@ -1,0 +1,8 @@
+[
+  {"case":"interrupted_dump","expected":"snapshot_incomplete"},
+  {"case":"truncated_message","expected":"snapshot_incomplete"},
+  {"case":"missing_done","expected":"snapshot_incomplete"},
+  {"case":"netlink_permission_denied","expected":"permission_denied"},
+  {"case":"agent_unavailable","expected":"agent_unavailable"},
+  {"case":"unknown_interface_index","expected":"interface_not_found"}
+]

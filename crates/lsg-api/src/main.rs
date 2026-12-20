@@ -15,9 +15,9 @@ use axum::{
     routing::get,
 };
 use lsg_core::{
-    Capability, CapabilityState, ChainMetadata, Editability, ExpressionView, HealthReport,
-    NavigationCatalog, ReadinessReport, RuleAction, RuleDataState, RuleRecord, RulesResponse,
-    RunMode, VersionReport,
+    AgentNetworkResponse, Capability, CapabilityState, ChainMetadata, Editability, ExpressionView,
+    HealthReport, NavigationCatalog, NetworkApiError, ReadinessReport, RuleAction, RuleDataState,
+    RuleRecord, RulesResponse, RunMode, VersionReport,
 };
 use lsg_security::SecurityStore;
 use tokio::net::TcpListener;
@@ -35,6 +35,7 @@ pub(crate) struct ServerConfig {
     trusted_proxies: HashSet<IpAddr>,
     ipc_socket: Option<PathBuf>,
     agent_uid: u32,
+    local_discovery_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -72,8 +73,23 @@ fn require_unprivileged(uid: u32) -> Result<(), &'static str> {
     if uid == 0 {
         Err("lsg-api не должен запускаться от root")
     } else {
-        Ok(())
+        let status = std::fs::read_to_string("/proc/self/status")
+            .map_err(|_| "не удалось проверить Linux process capabilities")?;
+        let effective = effective_capabilities(&status)
+            .ok_or("не удалось проверить Linux process capabilities")?;
+        if effective & (1_u64 << 12) != 0 {
+            Err("lsg-api отказывается запускаться с сетевой capability")
+        } else {
+            Ok(())
+        }
     }
+}
+
+fn effective_capabilities(status: &str) -> Option<u64> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapEff:").map(str::trim))
+        .and_then(|value| u64::from_str_radix(value, 16).ok())
 }
 
 fn run_mode() -> Result<RunMode, String> {
@@ -82,6 +98,16 @@ fn run_mode() -> Result<RunMode, String> {
         Ok("1") => Ok(RunMode::Demo),
         Ok(_) | Err(env::VarError::NotUnicode(_)) => {
             Err("LSG_DEMO принимает только 0 или 1".to_owned())
+        }
+    }
+}
+
+fn local_discovery_from_env() -> Result<bool, String> {
+    match env::var("LSG_LOCAL_DISCOVERY").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        Ok(_) | Err(env::VarError::NotUnicode(_)) => {
+            Err("LSG_LOCAL_DISCOVERY принимает только 0 или 1".into())
         }
     }
 }
@@ -173,6 +199,16 @@ fn app(state: AppState, root: PathBuf) -> Router {
         .route("/capabilities", get(capabilities))
         .route("/firewall/rules", get(firewall_rules))
         .route("/agent/{command}", get(agent_command))
+        .route("/network/interfaces", get(network_interfaces))
+        .route("/network/interfaces/{ifindex}", get(network_interface))
+        .route(
+            "/network/interfaces/{ifindex}/addresses",
+            get(network_interface_addresses),
+        )
+        .route(
+            "/network/interfaces/{ifindex}/statistics",
+            get(network_interface_statistics),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,
@@ -237,6 +273,13 @@ async fn capabilities(
     )
     .await?;
     let mut result = NavigationCatalog::current(state.config.mode);
+    result.data_source = if state.config.local_discovery_enabled {
+        "local_read_only_netlink_route".into()
+    } else if state.config.mode == RunMode::Demo {
+        "synthetic_demo".into()
+    } else {
+        "disabled".into()
+    };
     if state.config.mode == RunMode::Demo {
         result.capabilities.push(Capability {
             id: "firewall.rules.demo_data".to_owned(),
@@ -352,6 +395,376 @@ async fn agent_command(
             ))
         }
     }
+}
+
+async fn network_interfaces(
+    State(state): State<AppState>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<AgentNetworkResponse>, Response> {
+    let response = network_agent_request(
+        &state,
+        &context,
+        &meta,
+        lsg_ipc::AgentCommand::ListInterfaces,
+        "network.interfaces.list",
+        "interfaces",
+    )
+    .await?;
+    if !matches!(response, AgentNetworkResponse::Interfaces { .. }) {
+        return Err(discovery_error_response(
+            StatusCode::BAD_GATEWAY,
+            "agent_response_mismatch",
+            "Агент вернул ответ другого типа.",
+            true,
+            &meta.request_id,
+        ));
+    }
+    Ok(Json(response))
+}
+
+async fn network_interface(
+    State(state): State<AppState>,
+    Path(raw_ifindex): Path<String>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<AgentNetworkResponse>, Response> {
+    let ifindex = parse_ifindex(&state, &context, &meta, &raw_ifindex).await?;
+    let response = network_agent_request(
+        &state,
+        &context,
+        &meta,
+        lsg_ipc::AgentCommand::GetInterface { ifindex },
+        "network.interface.read",
+        &format!("ifindex:{ifindex}"),
+    )
+    .await?;
+    if matches!(
+        response,
+        AgentNetworkResponse::Interface {
+            interface: None,
+            ..
+        }
+    ) {
+        return Err(discovery_error_response(
+            StatusCode::NOT_FOUND,
+            "interface_not_found",
+            "Интерфейс с таким ifindex не обнаружен.",
+            false,
+            &meta.request_id,
+        ));
+    }
+    if !matches!(response, AgentNetworkResponse::Interface { .. }) {
+        return Err(discovery_error_response(
+            StatusCode::BAD_GATEWAY,
+            "agent_response_mismatch",
+            "Агент вернул ответ другого типа.",
+            true,
+            &meta.request_id,
+        ));
+    }
+    Ok(Json(response))
+}
+
+async fn network_interface_addresses(
+    State(state): State<AppState>,
+    Path(raw_ifindex): Path<String>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<AgentNetworkResponse>, Response> {
+    let ifindex = parse_ifindex(&state, &context, &meta, &raw_ifindex).await?;
+    let response = network_agent_request(
+        &state,
+        &context,
+        &meta,
+        lsg_ipc::AgentCommand::ListInterfaceAddresses { ifindex },
+        "network.interface.addresses",
+        &format!("ifindex:{ifindex}"),
+    )
+    .await?;
+    if !matches!(response, AgentNetworkResponse::Addresses { .. }) {
+        return Err(discovery_error_response(
+            StatusCode::BAD_GATEWAY,
+            "agent_response_mismatch",
+            "Агент вернул ответ другого типа.",
+            true,
+            &meta.request_id,
+        ));
+    }
+    Ok(Json(response))
+}
+
+async fn network_interface_statistics(
+    State(state): State<AppState>,
+    Path(raw_ifindex): Path<String>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<AgentNetworkResponse>, Response> {
+    let ifindex = parse_ifindex(&state, &context, &meta, &raw_ifindex).await?;
+    let response = network_agent_request(
+        &state,
+        &context,
+        &meta,
+        lsg_ipc::AgentCommand::GetInterfaceStatistics { ifindex },
+        "network.interface.statistics",
+        &format!("ifindex:{ifindex}"),
+    )
+    .await?;
+    if !matches!(response, AgentNetworkResponse::Statistics { .. }) {
+        return Err(discovery_error_response(
+            StatusCode::BAD_GATEWAY,
+            "agent_response_mismatch",
+            "Агент вернул ответ другого типа.",
+            true,
+            &meta.request_id,
+        ));
+    }
+    Ok(Json(response))
+}
+
+async fn parse_ifindex(
+    state: &AppState,
+    context: &auth::AuthContext,
+    meta: &RequestMeta,
+    raw: &str,
+) -> Result<u32, Response> {
+    auth::authorize(
+        state,
+        &context.principal,
+        meta,
+        lsg_security::Permission::NetworkView,
+        "network.interface.path",
+    )
+    .await?;
+    match raw.parse::<u32>() {
+        Ok(value) if value > 0 => Ok(value),
+        _ => {
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    "network.interface.path",
+                    "invalid_ifindex",
+                    "denied",
+                    Some("invalid_interface_index"),
+                )
+                .await;
+            Err(discovery_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_interface_index",
+                "ifindex должен быть положительным числом.",
+                false,
+                &meta.request_id,
+            ))
+        }
+    }
+}
+
+async fn network_agent_request(
+    state: &AppState,
+    context: &auth::AuthContext,
+    meta: &RequestMeta,
+    command: lsg_ipc::AgentCommand,
+    operation: &str,
+    object: &str,
+) -> Result<AgentNetworkResponse, Response> {
+    auth::authorize(
+        state,
+        &context.principal,
+        meta,
+        lsg_security::Permission::NetworkView,
+        operation,
+    )
+    .await?;
+    if !state.config.local_discovery_enabled {
+        let _ = state
+            .security
+            .record_audit(
+                &meta.request_id,
+                Some(&context.principal),
+                &meta.source,
+                operation,
+                object,
+                "disabled",
+                Some("source_disabled"),
+            )
+            .await;
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(NetworkApiError::source_disabled(&meta.request_id)),
+        )
+            .into_response());
+    }
+    let Some(socket) = state.config.ipc_socket.as_ref() else {
+        return Err(discovery_error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable",
+            "Агент discovery не настроен.",
+            true,
+            &meta.request_id,
+        ));
+    };
+    let request = lsg_ipc::request(command);
+    let result = lsg_ipc::exchange_as_request(socket, request, state.config.agent_uid).await;
+    let response = match result {
+        Ok(response) => match response.result {
+            lsg_ipc::AgentResult::Discovery { payload, .. } => {
+                let bytes = serde_json::to_vec(&payload).map_err(|_| {
+                    discovery_error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "agent_protocol_error",
+                        "Ответ агента невозможно обработать.",
+                        false,
+                        &meta.request_id,
+                    )
+                })?;
+                if bytes.len() > lsg_ipc::MAX_FRAME_BYTES {
+                    Err(discovery_error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "response_too_large",
+                        "Ответ агента превышает безопасный лимит.",
+                        false,
+                        &meta.request_id,
+                    ))
+                } else {
+                    Ok(*payload)
+                }
+            }
+            lsg_ipc::AgentResult::Error { code } => {
+                let (status, retryable, message) = match code.as_str() {
+                    "discovery_disabled" => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        false,
+                        "Агент запущен без разрешения на read-only discovery.",
+                    ),
+                    "permission_denied" => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        false,
+                        "Среда запретила непривилегированное чтение интерфейсов.",
+                    ),
+                    "snapshot_incomplete" => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        true,
+                        "Ответ Netlink неполный; снимок отброшен.",
+                    ),
+                    "interface_not_found" => (
+                        StatusCode::NOT_FOUND,
+                        false,
+                        "Интерфейс с таким ifindex не обнаружен.",
+                    ),
+                    "netlink_unavailable" | "netlink_error" => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        true,
+                        "Локальный NETLINK_ROUTE запрос не завершился.",
+                    ),
+                    _ => (
+                        StatusCode::BAD_GATEWAY,
+                        false,
+                        "Агент отклонил запрос или протокол несовместим.",
+                    ),
+                };
+                Err(discovery_error_response(
+                    status,
+                    &code,
+                    message,
+                    retryable,
+                    &meta.request_id,
+                ))
+            }
+            lsg_ipc::AgentResult::Ok { .. } => Err(discovery_error_response(
+                StatusCode::BAD_GATEWAY,
+                "agent_response_mismatch",
+                "Агент вернул ответ другого типа.",
+                false,
+                &meta.request_id,
+            )),
+        },
+        Err(error) => {
+            let (status, code, retryable, message) = match error {
+                lsg_ipc::IpcError::Timeout => (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "agent_timeout",
+                    true,
+                    "Агент не ответил за отведённое время.",
+                ),
+                lsg_ipc::IpcError::UnauthorizedPeer => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "agent_peer_rejected",
+                    false,
+                    "Проверка владельца локального агента не пройдена.",
+                ),
+                lsg_ipc::IpcError::Oversized => (
+                    StatusCode::BAD_GATEWAY,
+                    "response_too_large",
+                    false,
+                    "Ответ агента превышает безопасный лимит.",
+                ),
+                _ => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "agent_unavailable",
+                    true,
+                    "Агент discovery недоступен или вернул некорректный ответ.",
+                ),
+            };
+            Err(discovery_error_response(
+                status,
+                code,
+                message,
+                retryable,
+                &meta.request_id,
+            ))
+        }
+    };
+    match response {
+        Ok(payload) => {
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    operation,
+                    object,
+                    "success",
+                    None,
+                )
+                .await;
+            Ok(payload)
+        }
+        Err(response) => {
+            let _ = state
+                .security
+                .record_audit(
+                    &meta.request_id,
+                    Some(&context.principal),
+                    &meta.source,
+                    operation,
+                    object,
+                    "failure",
+                    Some("discovery_request_failed"),
+                )
+                .await;
+            Err(response)
+        }
+    }
+}
+
+fn discovery_error_response(
+    status: StatusCode,
+    code: &str,
+    message: &str,
+    retryable: bool,
+    request_id: &str,
+) -> Response {
+    (
+        status,
+        Json(NetworkApiError::failed(
+            code, message, retryable, request_id,
+        )),
+    )
+        .into_response()
 }
 
 async fn api_not_found() -> impl IntoResponse {
@@ -824,14 +1237,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let allowed = allowed_hosts(address).map_err(std::io::Error::other)?;
     let security = SecurityStore::connect(&database_url().map_err(std::io::Error::other)?).await?;
+    let local_discovery_enabled = local_discovery_from_env().map_err(std::io::Error::other)?;
+    let ipc_socket = env::var_os("LSG_IPC_SOCKET").map(PathBuf::from);
+    if local_discovery_enabled && ipc_socket.is_none() {
+        return Err(
+            "LSG_LOCAL_DISCOVERY=1 требует LSG_IPC_SOCKET; lsg-agent не запускается автоматически"
+                .into(),
+        );
+    }
     let app_state = AppState {
         config: ServerConfig {
             expected_hosts: allowed,
             mode,
             tls_enabled: tls.is_some(),
             trusted_proxies: trusted_proxies().map_err(std::io::Error::other)?,
-            ipc_socket: env::var_os("LSG_IPC_SOCKET").map(PathBuf::from),
+            ipc_socket,
             agent_uid: configured_agent_uid().map_err(std::io::Error::other)?,
+            local_discovery_enabled,
         },
         security,
     };
@@ -999,6 +1421,7 @@ mod tests {
 #[cfg(test)]
 mod request_host_tests {
     use super::request_host;
+
     use axum::{body::Body, http::Request};
 
     #[test]
@@ -1018,6 +1441,24 @@ mod request_host_tests {
             .body(Body::empty())
             .unwrap();
         assert_eq!(request_host(&request), Some("127.0.0.1:24841".into()));
+    }
+}
+
+#[cfg(test)]
+mod process_capability_tests {
+    use super::effective_capabilities;
+
+    #[test]
+    fn detects_network_admin_capability_without_accepting_missing_data() {
+        assert_eq!(
+            effective_capabilities("Name:\ttest\nCapEff:\t0000000000001000\n"),
+            Some(1 << 12)
+        );
+        assert_eq!(
+            effective_capabilities("CapEff:\t0000000000000000\n"),
+            Some(0)
+        );
+        assert_eq!(effective_capabilities("Name:\ttest\n"), None);
     }
 }
 

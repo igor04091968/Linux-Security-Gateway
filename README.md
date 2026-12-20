@@ -1,6 +1,6 @@
 # Linux Security Gateway
 
-Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. Реальные сетевые данные, Netlink и изменяющие операции отключены.
+Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и только `RTM_GETLINK`/`RTM_GETADDR` в текущем network namespace. Изменяющих сетевых операций нет.
 
 ## Запуск
 
@@ -18,7 +18,7 @@ cargo +1.95.0 run --locked -p lsgctl -- admin init operator
 env -u LSG_DEMO ./scripts/run-local.sh
 ```
 
-По умолчанию используется `~/.local/state/lsg/lsg.sqlite3`. Каталог базы имеет права `0700`, файл — `0600`. В терминале появятся URL на `127.0.0.1`, режим и версия. Порт выбирается автоматически. Остановка — `Ctrl-C`. Первый экран требует вход; Dashboard показывает состояние самого API. Сбор данных интерфейсов и firewall выключен.
+По умолчанию используется `~/.local/state/lsg/lsg.sqlite3`. Каталог базы имеет права `0700`, файл — `0600`. В терминале появятся URL на `127.0.0.1`, режим и версия. Порт выбирается автоматически. Остановка — `Ctrl-C`. Первый экран требует вход; Dashboard показывает состояние самого API. Источник интерфейсов выключен, пока оператор отдельно не запустит agent/API с параметрами ниже.
 
 Чтобы явно открыть синтетические правила для демонстрации:
 
@@ -27,6 +27,29 @@ LSG_DEMO=1 ./scripts/run-local.sh
 ```
 
 Этот режим содержит только read-only тестовые данные и помечен `DEMO`. Ошибка API не включает demo автоматически.
+
+### LOCAL READ-ONLY для локальной разработки
+
+Этот режим читает только сетевой namespace процесса разработки. Он требует явного запуска агента и API; страницы доступны после входа пользователю с разрешением `network.interfaces.view`.
+
+В первом терминале создайте закрытый runtime-каталог и запустите непривилегированный агент:
+
+```sh
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.local/state}/lsg"
+install -d -m 700 "$RUNTIME_DIR"
+cargo +1.95.0 run --locked -p lsg-agent -- \
+  --listen "$RUNTIME_DIR/agent.sock" --readonly-interface-discovery
+```
+
+Во втором терминале включите источник в API:
+
+```sh
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.local/state}/lsg"
+LSG_LOCAL_DISCOVERY=1 LSG_IPC_SOCKET="$RUNTIME_DIR/agent.sock" \
+  ./scripts/run-local.sh
+```
+
+Оба процесса работают под текущим непривилегированным пользователем. Остановка — `Ctrl-C` в каждом терминале. Без агента или явного флага данные не выдаются; ошибка не включает DEMO. Локальный runtime не следует использовать для производственного прокси.
 
 Для локального HTTPS создайте тестовую пару для `localhost`:
 
@@ -65,6 +88,8 @@ cargo +1.95.0 tree --locked -d
 
 Скриншоты TASK-001 и TASK-002 находятся в `docs/evidence/`. Результат TASK-001 сохранён в [TASK-001_IMPLEMENTATION_REPORT.md](TASK-001_IMPLEMENTATION_REPORT.md), результат TASK-002 — в [TASK-002_IMPLEMENTATION_REPORT.md](TASK-002_IMPLEMENTATION_REPORT.md).
 
+Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и запрашивает только интерфейсы и адреса текущего namespace. В stdout выводятся статус, количество записей и наличие namespace identity; IP, MAC и имена не печатаются. Процессы и временные файлы удаляются после запуска. `PASS` означает полный snapshot, `PARTIAL` сохраняет факт неполного обнаружения. Запускать только в локальной среде разработки, не на рабочем прокси.
+
 ## Защита доступа
 
 `lsgctl admin init` создаёт первого администратора локально; стандартных паролей нет. Пароли хешируются Argon2id. Сессии серверные, до 8 часов с idle timeout 30 минут; cookie имеет `HttpOnly` и `SameSite=Strict`, а при HTTPS — `Secure`. Изменяющие запросы защищены CSRF-токеном, Host и Origin. API проверяет granular permissions на сервере и закрывает неизвестные права по умолчанию.
@@ -83,6 +108,7 @@ cargo +1.95.0 tree --locked -d
 | `/api/v1/users`, `/api/v1/roles`, `/api/v1/sessions` | сессия + permission | Управление локальными учётными записями, просмотр ролей и сессий |
 | `GET /api/v1/audit`, `/api/v1/auth-logs` | сессия + permission | Read-only журналы |
 | `GET /api/v1/capabilities`, `/api/v1/firewall/rules` | сессия + permission | Каталог функций и выключенный/синтетический источник правил |
+| `GET /api/v1/network/interfaces`, `/interfaces/{ifindex}`, `/addresses`, `/statistics` | сессия + `network.interfaces.view` | Read-only `NETLINK_ROUTE`; выключен по умолчанию, без WAN/LAN auto-assignment |
 | неизвестный `/api/v1/*` | — | JSON 404 |
 
 Подробности сессий изложены в [AUTHENTICATION_FLOW.md](AUTHENTICATION_FLOW.md); формат локального IPC — в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).
@@ -93,7 +119,7 @@ cargo +1.95.0 tree --locked -d
 - `lsg-security` — SQLite, Argon2id, сессии, RBAC, rate limiting и аудит.
 - `lsg-api` — непривилегированный Axum API и раздача WASM.
 - `lsg-web` — Leptos CSR/WASM WebConfigurator.
-- `lsg-agent` — непривилегированный прототип UDS; не запускается автоматически.
+- `lsg-agent` — непривилегированный UDS агент; discovery требует отдельного флага запуска, агент не запускается автоматически.
 - `lsg-ipc` — типизированный versioned IPC протокол.
 - `lsg-netfilter` — offline-разбор только синтетических байтовых fixtures.
 - `lsgctl` — версия, локальная начальная настройка и тестовая TLS-пара.
@@ -102,7 +128,7 @@ cargo +1.95.0 tree --locked -d
 
 ## Ограничения
 
-Runtime Netlink, настоящая сетевая конфигурация, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd, production deployment и reverse proxy не проверялись и не реализованы. Результат TASK-002 не означает готовность шлюза к эксплуатации.
+Управление Netlink, Apply, watchdog rollback, резервное восстановление, межпользовательский привилегированный IPC, MFA, установка DEB/systemd, production deployment и reverse proxy не реализованы. Read-only discovery выполняется в TASK-003.1 только в локальном namespace разработки; это не подтверждает готовность шлюза к эксплуатации.
 
 ## Архитектурные материалы
 
@@ -111,3 +137,5 @@ Runtime Netlink, настоящая сетевая конфигурация, App
 - [pfSense UI Page Matrix](PFSENSE_UI_PAGE_MATRIX.md)
 - [TASK-001 Owner Decision](TASK-001_OWNER_DECISION.md)
 - [ADR TASK-002](TASK-002_SECURITY_FOUNDATION_ADR.md)
+- [ADR-013 TASK-003.1](ARCHITECTURE_DECISION_RECORDS.md#adr-013--read-only-discovery-интерфейсов-task-0031)
+- [Отчёт TASK-003.1](TASK-003.1_IMPLEMENTATION_REPORT.md)
