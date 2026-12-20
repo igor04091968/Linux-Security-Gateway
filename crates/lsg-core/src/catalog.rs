@@ -137,6 +137,26 @@ impl NavigationCatalog {
                     ),
                     ("logs", "System Logs", "/diagnostics/logs", "MENU-062"),
                     ("routes", "Routes", "/diagnostics/routes", "MENU-063"),
+                    (
+                        "routing-tables",
+                        "Routing Tables",
+                        "/diagnostics/routing-tables",
+                        "TASK-003.2",
+                    ),
+                    (
+                        "policy",
+                        "Policy Routing",
+                        "/diagnostics/policy-routing",
+                        "TASK-003.2",
+                    ),
+                    ("arp", "ARP Table", "/diagnostics/arp", "TASK-003.2"),
+                    ("ndp", "NDP Table", "/diagnostics/ndp", "TASK-003.2"),
+                    (
+                        "nexthops",
+                        "Nexthops",
+                        "/diagnostics/nexthops",
+                        "TASK-003.2",
+                    ),
                 ],
             ),
             (
@@ -171,6 +191,12 @@ impl NavigationCatalog {
                             "/interfaces/bridges" => "network.interfaces",
                             "/interfaces/bonds" => "network.interfaces",
                             "/status/interfaces" => "network.interfaces",
+                            "/diagnostics/routes"
+                            | "/diagnostics/routing-tables"
+                            | "/diagnostics/policy-routing"
+                            | "/diagnostics/arp"
+                            | "/diagnostics/ndp"
+                            | "/diagnostics/nexthops" => "network.routing",
                             "/firewall/rules" => "firewall.rules.viewer",
                             _ => "page.not_implemented",
                         }
@@ -260,6 +286,13 @@ impl NavigationCatalog {
                 state: CapabilityState::Implemented,
                 module: Some("discovery".to_owned()),
                 note: "Только NETLINK_ROUTE RTM_GETLINK/RTM_GETADDR через явно запущенный агент. Запись, маршруты и автоматическое назначение WAN/LAN недоступны.".to_owned(),
+            },
+            Capability {
+                id: "network.routing".to_owned(),
+                label: "Read-only routing, RPDB and neighbour discovery".to_owned(),
+                state: CapabilityState::Implemented,
+                module: Some("routing".to_owned()),
+                note: "Только dump RTM_GETROUTE/GETRULE/GETNEIGH/GETNEXTHOP. Источник отключён по умолчанию; режим DEMO содержит синтетические данные.".to_owned(),
             },
         ];
 

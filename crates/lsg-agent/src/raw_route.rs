@@ -20,18 +20,26 @@ use netlink_packet_core::{
     NLM_F_DUMP, NLM_F_DUMP_INTR, NLM_F_MULTIPART, NLM_F_REQUEST, NetlinkBuffer, NetlinkMessage,
     NetlinkPayload,
 };
-use netlink_packet_route::{RouteNetlinkMessage, address::AddressMessage, link::LinkMessage};
+use netlink_packet_route::{
+    AddressFamily, RouteNetlinkMessage, address::AddressMessage, link::LinkMessage,
+    neighbour::NeighbourMessage, route::RouteMessage, rule::RuleMessage,
+};
 use netlink_sys::{Socket, SocketAddr, protocols::NETLINK_ROUTE};
 use tokio::{io::unix::AsyncFd, time::timeout};
 
 pub const MAX_DATAGRAM_BYTES: usize = 1024 * 1024;
 const MAX_CAPTURE_BYTES_PER_SNAPSHOT: usize = 4 * 1024 * 1024;
 const MAX_CAPTURE_BYTES_TOTAL: usize = 12 * 1024 * 1024;
-const MAX_CAPTURE_SNAPSHOTS: usize = 8;
+const MAX_CAPTURE_SNAPSHOTS: usize = 32;
 const CAPTURE_TTL: Duration = Duration::from_secs(45);
 const DUMP_TIMEOUT: Duration = Duration::from_secs(2);
 const DUMP_ATTEMPTS: usize = 2;
 const NLMSG_HEADER_BYTES: usize = 16;
+const NLMSG_ERROR_TYPE: u16 = 2;
+const NLMSG_DONE_TYPE: u16 = 3;
+const NLMSG_OVERRUN_TYPE: u16 = 4;
+const RTM_NEWNEXTHOP_TYPE: u16 = 104;
+const RTM_GETNEXTHOP_TYPE: u16 = 106;
 
 static NEXT_SEQUENCE: AtomicU32 = AtomicU32::new(1);
 static RAW_CAPTURES: OnceLock<Mutex<RawCaptureStore>> = OnceLock::new();
@@ -44,6 +52,10 @@ pub struct RouteCounters {
     pub messages_received: u64,
     pub newlink_received: u64,
     pub newaddr_received: u64,
+    pub newroute_received: u64,
+    pub newrule_received: u64,
+    pub newneighbour_received: u64,
+    pub newnexthop_received: u64,
     pub decode_success: u64,
     pub decode_errors: u64,
     pub filtered_records: u64,
@@ -61,6 +73,12 @@ pub struct RouteCounters {
 pub enum DumpKind {
     Links,
     Addresses,
+    RoutesV4,
+    RoutesV6,
+    RulesV4,
+    RulesV6,
+    NeighboursV4,
+    NeighboursV6,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -75,20 +93,47 @@ pub enum RouteReadError {
     SequenceMismatch,
     #[error("kernel rejected netlink request")]
     Kernel,
+    #[error("kernel does not support this netlink dump")]
+    Unsupported,
+    #[error("netlink dump timed out")]
+    Timeout,
     #[error("unexpected netlink message")]
     UnexpectedMessage,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RawRouteAttribute {
+    pub kind: u16,
+    pub flags: u16,
+    pub value: Vec<u8>,
+    pub order: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NexthopMessage {
+    pub family: u8,
+    pub scope: u8,
+    pub protocol: u8,
+    pub flags: u32,
+    pub attributes: Vec<RawRouteAttribute>,
 }
 
 #[derive(Debug)]
 pub enum DumpRecords {
     Links(Vec<LinkMessage>),
     Addresses(Vec<AddressMessage>),
+    Routes(Vec<RouteMessage>),
+    Rules(Vec<RuleMessage>),
+    Neighbours(Vec<NeighbourMessage>),
 }
 
 #[derive(Debug, Default)]
 struct DumpAccumulator {
     links: Vec<LinkMessage>,
     addresses: Vec<AddressMessage>,
+    routes: Vec<RouteMessage>,
+    rules: Vec<RuleMessage>,
+    neighbours: Vec<NeighbourMessage>,
     complete: bool,
 }
 
@@ -121,6 +166,33 @@ impl DumpAccumulator {
                     }
                     self.addresses.push(address);
                 }
+                NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewRoute(route))
+                    if matches!(kind, DumpKind::RoutesV4 | DumpKind::RoutesV6) =>
+                {
+                    counters.newroute_received += 1;
+                    if message.header.flags & NLM_F_MULTIPART == 0 {
+                        counters.messages_without_multi += 1;
+                    }
+                    self.routes.push(route);
+                }
+                NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewRule(rule))
+                    if matches!(kind, DumpKind::RulesV4 | DumpKind::RulesV6) =>
+                {
+                    counters.newrule_received += 1;
+                    if message.header.flags & NLM_F_MULTIPART == 0 {
+                        counters.messages_without_multi += 1;
+                    }
+                    self.rules.push(rule);
+                }
+                NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewNeighbour(neighbour))
+                    if matches!(kind, DumpKind::NeighboursV4 | DumpKind::NeighboursV6) =>
+                {
+                    counters.newneighbour_received += 1;
+                    if message.header.flags & NLM_F_MULTIPART == 0 {
+                        counters.messages_without_multi += 1;
+                    }
+                    self.neighbours.push(neighbour);
+                }
                 NetlinkPayload::Done(done) => {
                     counters.dump_done += 1;
                     if index != last_index {
@@ -133,7 +205,7 @@ impl DumpAccumulator {
                 NetlinkPayload::Error(error) => {
                     if error.code.is_some_and(|code| code.get() != 0) {
                         counters.kernel_errors += 1;
-                        return Err(RouteReadError::Kernel);
+                        return Err(map_kernel_error(error.code.unwrap().get()));
                     }
                 }
                 NetlinkPayload::Overrun(_) => {
@@ -158,6 +230,11 @@ impl DumpAccumulator {
         match kind {
             DumpKind::Links => Ok(DumpRecords::Links(self.links)),
             DumpKind::Addresses => Ok(DumpRecords::Addresses(self.addresses)),
+            DumpKind::RoutesV4 | DumpKind::RoutesV6 => Ok(DumpRecords::Routes(self.routes)),
+            DumpKind::RulesV4 | DumpKind::RulesV6 => Ok(DumpRecords::Rules(self.rules)),
+            DumpKind::NeighboursV4 | DumpKind::NeighboursV6 => {
+                Ok(DumpRecords::Neighbours(self.neighbours))
+            }
         }
     }
 }
@@ -172,6 +249,7 @@ struct RawDatagram {
 #[derive(Debug)]
 struct RawCapture {
     id: String,
+    snapshot_id: String,
     created: Instant,
     bytes: usize,
     complete: bool,
@@ -197,7 +275,7 @@ impl RawCaptureStore {
         }
     }
 
-    fn record_datagram(&mut self, id: &str, bytes: &[u8]) -> bool {
+    fn record_datagram(&mut self, id: &str, snapshot_id: &str, bytes: &[u8]) -> bool {
         self.prune();
         let index = match self.snapshots.iter().position(|entry| entry.id == id) {
             Some(index) => index,
@@ -209,6 +287,7 @@ impl RawCaptureStore {
                 }
                 self.snapshots.push_back(RawCapture {
                     id: id.to_owned(),
+                    snapshot_id: snapshot_id.to_owned(),
                     created: Instant::now(),
                     bytes: 0,
                     complete: true,
@@ -261,22 +340,20 @@ impl RawCaptureStore {
         self.snapshots
             .iter()
             .find(|entry| entry.id == id)
-            .is_some_and(|entry| {
-                entry.complete
-                    && entry.datagrams.iter().all(|datagram| {
-                        let mut cursor = 0;
-                        for (offset, length) in &datagram.message_ranges {
-                            if *offset != cursor
-                                || length == &0
-                                || offset.saturating_add(*length) > datagram.bytes.len()
-                            {
-                                return false;
-                            }
-                            cursor += length;
-                        }
-                        cursor == datagram.bytes.len()
-                    })
-            })
+            .is_some_and(capture_frame_set_is_lossless)
+    }
+
+    fn snapshot_is_lossless(&mut self, snapshot_id: &str, expected_requests: u64) -> bool {
+        self.prune();
+        let captures = self
+            .snapshots
+            .iter()
+            .filter(|entry| entry.snapshot_id == snapshot_id)
+            .collect::<Vec<_>>();
+        captures.len() as u64 == expected_requests
+            && captures
+                .iter()
+                .all(|entry| capture_frame_set_is_lossless(entry))
     }
 
     #[cfg(test)]
@@ -298,15 +375,38 @@ impl RawCaptureStore {
     }
 }
 
+fn capture_frame_set_is_lossless(entry: &RawCapture) -> bool {
+    entry.complete
+        && !entry.datagrams.is_empty()
+        && entry.datagrams.iter().all(|datagram| {
+            let mut cursor = 0;
+            for (offset, length) in &datagram.message_ranges {
+                if *offset != cursor
+                    || *length == 0
+                    || offset.saturating_add(*length) > datagram.bytes.len()
+                {
+                    return false;
+                }
+                cursor += length;
+            }
+            cursor == datagram.bytes.len()
+        })
+}
+
 fn raw_store() -> &'static Mutex<RawCaptureStore> {
     RAW_CAPTURES.get_or_init(|| Mutex::new(RawCaptureStore::default()))
 }
 
-fn capture_datagram(id: &str, bytes: &[u8]) -> bool {
+fn capture_datagram_for(snapshot_id: &str, id: &str, bytes: &[u8]) -> bool {
     raw_store()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .record_datagram(id, bytes)
+        .record_datagram(id, snapshot_id, bytes)
+}
+
+#[cfg(test)]
+fn capture_datagram(id: &str, bytes: &[u8]) -> bool {
+    capture_datagram_for(id, id, bytes)
 }
 
 fn capture_message_range(id: &str, datagram_index: usize, range: (usize, usize)) {
@@ -321,6 +421,13 @@ fn capture_is_lossless(id: &str) -> bool {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .is_lossless(id)
+}
+
+pub fn capture_snapshot_is_lossless(snapshot_id: &str, expected_requests: u64) -> bool {
+    raw_store()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .snapshot_is_lossless(snapshot_id, expected_requests)
 }
 
 struct RouteSocket(AsyncFd<Socket>);
@@ -418,11 +525,273 @@ pub async fn dump(
             Ok(Err(error @ RouteReadError::SequenceMismatch)) => return Err(error),
             Ok(Err(error @ RouteReadError::Decode)) => return Err(error),
             Ok(Err(error @ RouteReadError::Kernel)) => return Err(error),
+            Ok(Err(error @ RouteReadError::Unsupported)) => return Err(error),
             Ok(Err(error)) => last_error = error,
-            Err(_) => last_error = RouteReadError::Incomplete,
+            Err(_) => last_error = RouteReadError::Timeout,
         }
     }
     Err(last_error)
+}
+
+/// Read RTM_GETNEXTHOP through the same bounded socket and raw-capture store.
+/// netlink-packet-route 0.34.0 has no RTM_NEWNEXTHOP variant, so only this
+/// missing message body is decoded by the small local parser below.
+pub async fn dump_nexthops(
+    capture_id: &str,
+    counters: &mut RouteCounters,
+) -> Result<Vec<NexthopMessage>, RouteReadError> {
+    let mut last_error = RouteReadError::Incomplete;
+    for _ in 0..DUMP_ATTEMPTS {
+        match timeout(DUMP_TIMEOUT, dump_nexthops_once(capture_id, counters)).await {
+            Ok(Ok(records)) => return Ok(records),
+            Ok(Err(error @ RouteReadError::PermissionDenied))
+            | Ok(Err(error @ RouteReadError::Unsupported))
+            | Ok(Err(error @ RouteReadError::Kernel))
+            | Ok(Err(error @ RouteReadError::Decode))
+            | Ok(Err(error @ RouteReadError::SequenceMismatch)) => return Err(error),
+            Ok(Err(error)) => last_error = error,
+            Err(_) => last_error = RouteReadError::Timeout,
+        }
+    }
+    Err(last_error)
+}
+
+async fn dump_nexthops_once(
+    capture_id: &str,
+    counters: &mut RouteCounters,
+) -> Result<Vec<NexthopMessage>, RouteReadError> {
+    let socket = RouteSocket::open().map_err(map_io_error)?;
+    let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed).max(1);
+    let request_capture_id = format!("{capture_id}-{sequence}");
+    let request = make_nexthop_request(sequence);
+    socket.send(&request).await.map_err(map_io_error)?;
+    counters.requests_sent += 1;
+    let mut datagram_index = 0;
+    let mut output = Vec::new();
+    loop {
+        let (datagram, source) = match timeout(DUMP_TIMEOUT, socket.recv_datagram()).await {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Err(map_receive_error(error, counters)),
+            Err(_) => return Err(RouteReadError::Incomplete),
+        };
+        counters.datagrams_received += 1;
+        counters.bytes_received += datagram.len() as u64;
+        if !capture_datagram_for(capture_id, &request_capture_id, &datagram) {
+            return Err(RouteReadError::Incomplete);
+        }
+        counters.raw_bytes_captured += datagram.len() as u64;
+        if source.port_number() != 0 {
+            counters.sequence_mismatch += 1;
+            return Err(RouteReadError::SequenceMismatch);
+        }
+        let (records, done) = decode_nexthop_datagram(
+            &datagram,
+            sequence,
+            counters,
+            &request_capture_id,
+            datagram_index,
+        )?;
+        datagram_index += 1;
+        output.extend(records);
+        if done {
+            if !capture_is_lossless(&request_capture_id) {
+                return Err(RouteReadError::Incomplete);
+            }
+            counters.raw_capture_complete = true;
+            return Ok(output);
+        }
+    }
+}
+
+fn make_nexthop_request(sequence: u32) -> [u8; 24] {
+    // nlmsghdr followed by the eight-byte Linux struct nhmsg (AF_UNSPEC).
+    let mut bytes = [0_u8; 24];
+    bytes[0..4].copy_from_slice(&24_u32.to_ne_bytes());
+    bytes[4..6].copy_from_slice(&RTM_GETNEXTHOP_TYPE.to_ne_bytes());
+    bytes[6..8].copy_from_slice(&(NLM_F_REQUEST | NLM_F_DUMP).to_ne_bytes());
+    bytes[8..12].copy_from_slice(&sequence.to_ne_bytes());
+    bytes[16] = 0;
+    bytes
+}
+
+fn decode_nexthop_datagram(
+    datagram: &[u8],
+    expected_sequence: u32,
+    counters: &mut RouteCounters,
+    capture_id: &str,
+    datagram_index: usize,
+) -> Result<(Vec<NexthopMessage>, bool), RouteReadError> {
+    let mut offset = 0;
+    let mut output = Vec::new();
+    while offset < datagram.len() {
+        let remaining = &datagram[offset..];
+        if remaining.len() < NLMSG_HEADER_BYTES {
+            counters.decode_errors += 1;
+            counters.truncated_messages += 1;
+            return Err(RouteReadError::Decode);
+        }
+        let length = u32::from_ne_bytes(remaining[0..4].try_into().unwrap()) as usize;
+        let message_type = u16::from_ne_bytes(remaining[4..6].try_into().unwrap());
+        let flags = u16::from_ne_bytes(remaining[6..8].try_into().unwrap());
+        let sequence = u32::from_ne_bytes(remaining[8..12].try_into().unwrap());
+        if length < NLMSG_HEADER_BYTES || length > remaining.len() {
+            counters.decode_errors += 1;
+            counters.truncated_messages += 1;
+            return Err(RouteReadError::Decode);
+        }
+        let aligned = length.saturating_add(3) & !3;
+        let frame_length = if aligned <= remaining.len() {
+            aligned
+        } else if length == remaining.len() {
+            length
+        } else {
+            counters.decode_errors += 1;
+            counters.truncated_messages += 1;
+            return Err(RouteReadError::Decode);
+        };
+        capture_message_range(capture_id, datagram_index, (offset, frame_length));
+        counters.messages_received += 1;
+        if sequence != expected_sequence {
+            counters.sequence_mismatch += 1;
+            return Err(RouteReadError::SequenceMismatch);
+        }
+        check_interrupted(flags, counters)?;
+        let payload = &remaining[NLMSG_HEADER_BYTES..length];
+        match message_type {
+            RTM_NEWNEXTHOP_TYPE => {
+                let parsed = parse_nexthop_message(payload).inspect_err(|_| {
+                    counters.decode_errors += 1;
+                })?;
+                output.push(parsed);
+                counters.newnexthop_received += 1;
+                counters.decode_success += 1;
+                if flags & NLM_F_MULTIPART == 0 {
+                    counters.messages_without_multi += 1;
+                }
+            }
+            NLMSG_DONE_TYPE => {
+                counters.dump_done += 1;
+                if offset + frame_length != datagram.len() {
+                    return Err(RouteReadError::UnexpectedMessage);
+                }
+                let code = if payload.len() >= 4 {
+                    i32::from_ne_bytes(payload[0..4].try_into().unwrap())
+                } else if payload.is_empty() {
+                    0
+                } else {
+                    counters.decode_errors += 1;
+                    return Err(RouteReadError::Decode);
+                };
+                if code != 0 {
+                    counters.kernel_errors += 1;
+                    return Err(map_kernel_error(code));
+                }
+                return Ok((output, true));
+            }
+            NLMSG_ERROR_TYPE => {
+                if payload.len() < 4 {
+                    counters.decode_errors += 1;
+                    return Err(RouteReadError::Decode);
+                }
+                let code = i32::from_ne_bytes(payload[0..4].try_into().unwrap());
+                if code != 0 {
+                    counters.kernel_errors += 1;
+                    return Err(map_kernel_error(code));
+                }
+            }
+            NLMSG_OVERRUN_TYPE => {
+                counters.kernel_errors += 1;
+                return Err(RouteReadError::Incomplete);
+            }
+            _ => {
+                counters.decode_errors += 1;
+                return Err(RouteReadError::UnexpectedMessage);
+            }
+        }
+        offset += frame_length;
+    }
+    Ok((output, false))
+}
+
+fn map_kernel_error(code: i32) -> RouteReadError {
+    match code.saturating_abs() {
+        libc::EPERM | libc::EACCES => RouteReadError::PermissionDenied,
+        value
+            if value == libc::EOPNOTSUPP
+                || value == libc::EINVAL
+                || value == libc::EPROTONOSUPPORT =>
+        {
+            RouteReadError::Unsupported
+        }
+        _ => RouteReadError::Kernel,
+    }
+}
+
+fn parse_nexthop_message(payload: &[u8]) -> Result<NexthopMessage, RouteReadError> {
+    if payload.len() < 8 {
+        return Err(RouteReadError::Decode);
+    }
+    let family = payload[0];
+    let mut offset = 8;
+    let mut attributes = Vec::new();
+    let mut id_count = 0_u8;
+    while offset < payload.len() {
+        let remaining = &payload[offset..];
+        if remaining.len() < 4 {
+            return Err(RouteReadError::Decode);
+        }
+        let length = u16::from_ne_bytes(remaining[0..2].try_into().unwrap()) as usize;
+        let raw_kind = u16::from_ne_bytes(remaining[2..4].try_into().unwrap());
+        if length < 4 || length > remaining.len() {
+            return Err(RouteReadError::Decode);
+        }
+        let aligned = length.saturating_add(3) & !3;
+        let frame_length = if aligned <= remaining.len() {
+            aligned
+        } else if length == remaining.len() {
+            length
+        } else {
+            return Err(RouteReadError::Decode);
+        };
+        let kind = raw_kind & 0x3fff;
+        let value = remaining[4..length].to_vec();
+        match kind {
+            1 => {
+                id_count = id_count.saturating_add(1);
+                if id_count != 1 || value.len() != 4 {
+                    return Err(RouteReadError::Decode);
+                }
+            }
+            2 if value.len() % 8 != 0 => return Err(RouteReadError::Decode),
+            3 if value.len() != 2 => return Err(RouteReadError::Decode),
+            4 if !value.is_empty() => return Err(RouteReadError::Decode),
+            5 if value.len() != 4 => return Err(RouteReadError::Decode),
+            6 if matches!(family, 2) && value.len() != 4 => {
+                return Err(RouteReadError::Decode);
+            }
+            6 if matches!(family, 10) && value.len() != 16 => {
+                return Err(RouteReadError::Decode);
+            }
+            _ => {}
+        }
+        attributes.push(RawRouteAttribute {
+            kind,
+            flags: raw_kind & 0xc000,
+            value,
+            order: attributes.len() as u32,
+        });
+        offset += frame_length;
+    }
+    if id_count != 1 {
+        return Err(RouteReadError::Decode);
+    }
+    Ok(NexthopMessage {
+        family,
+        scope: payload[1],
+        protocol: payload[2],
+        flags: u32::from_ne_bytes(payload[4..8].try_into().unwrap()),
+        attributes,
+    })
 }
 
 async fn dump_once(
@@ -432,7 +801,7 @@ async fn dump_once(
 ) -> Result<DumpRecords, RouteReadError> {
     let socket = RouteSocket::open().map_err(map_io_error)?;
     let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed).max(1);
-    let capture_id = format!("{capture_id}-{sequence}");
+    let request_capture_id = format!("{capture_id}-{sequence}");
     let request = make_request(kind, sequence);
     socket.send(&request).await.map_err(map_io_error)?;
     counters.requests_sent += 1;
@@ -448,7 +817,7 @@ async fn dump_once(
         };
         counters.datagrams_received += 1;
         counters.bytes_received += datagram.len() as u64;
-        if !capture_datagram(&capture_id, &datagram) {
+        if !capture_datagram_for(capture_id, &request_capture_id, &datagram) {
             return Err(RouteReadError::Incomplete);
         }
         counters.raw_bytes_captured += datagram.len() as u64;
@@ -456,10 +825,16 @@ async fn dump_once(
             counters.sequence_mismatch += 1;
             return Err(RouteReadError::SequenceMismatch);
         }
-        let messages = decode_datagram(&datagram, sequence, counters, &capture_id, datagram_index)?;
+        let messages = decode_datagram(
+            &datagram,
+            sequence,
+            counters,
+            &request_capture_id,
+            datagram_index,
+        )?;
         datagram_index += 1;
         if dump.ingest(kind, messages, counters)? {
-            if !capture_is_lossless(&capture_id) {
+            if !capture_is_lossless(&request_capture_id) {
                 return Err(RouteReadError::Incomplete);
             }
             counters.raw_capture_complete = true;
@@ -472,6 +847,33 @@ fn make_request(kind: DumpKind, sequence: u32) -> Vec<u8> {
     let payload = match kind {
         DumpKind::Links => RouteNetlinkMessage::GetLink(LinkMessage::default()),
         DumpKind::Addresses => RouteNetlinkMessage::GetAddress(AddressMessage::default()),
+        DumpKind::RoutesV4 | DumpKind::RoutesV6 => {
+            let mut route = RouteMessage::default();
+            route.header.address_family = if kind == DumpKind::RoutesV4 {
+                AddressFamily::Inet
+            } else {
+                AddressFamily::Inet6
+            };
+            RouteNetlinkMessage::GetRoute(route)
+        }
+        DumpKind::RulesV4 | DumpKind::RulesV6 => {
+            let mut rule = RuleMessage::default();
+            rule.header.family = if kind == DumpKind::RulesV4 {
+                AddressFamily::Inet
+            } else {
+                AddressFamily::Inet6
+            };
+            RouteNetlinkMessage::GetRule(rule)
+        }
+        DumpKind::NeighboursV4 | DumpKind::NeighboursV6 => {
+            let mut neighbour = NeighbourMessage::default();
+            neighbour.header.family = if kind == DumpKind::NeighboursV4 {
+                AddressFamily::Inet
+            } else {
+                AddressFamily::Inet6
+            };
+            RouteNetlinkMessage::GetNeighbour(neighbour)
+        }
     };
     let mut message = NetlinkMessage::from(payload);
     message.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
@@ -590,6 +992,90 @@ mod tests {
         let mut bytes = vec![0; message.buffer_len()];
         message.serialize(&mut bytes);
         bytes.resize((bytes.len() + 3) & !3, 0);
+        bytes
+    }
+
+    fn raw_attribute(kind: u16, value: &[u8], padding: &[u8]) -> Vec<u8> {
+        let len = 4 + value.len();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(len as u16).to_ne_bytes());
+        bytes.extend_from_slice(&kind.to_ne_bytes());
+        bytes.extend_from_slice(value);
+        let alignment = (4 - len % 4) % 4;
+        bytes.extend((0..alignment).map(|index| padding.get(index).copied().unwrap_or(0)));
+        bytes
+    }
+
+    fn nexthop_payload(attributes: &[Vec<u8>]) -> Vec<u8> {
+        let mut payload = vec![0; 8];
+        payload[0] = 2;
+        for attribute in attributes {
+            payload.extend_from_slice(attribute);
+        }
+        payload
+    }
+
+    #[test]
+    fn every_outgoing_request_is_an_allowlisted_read_only_dump() {
+        for kind in [
+            DumpKind::Links,
+            DumpKind::Addresses,
+            DumpKind::RoutesV4,
+            DumpKind::RoutesV6,
+            DumpKind::RulesV4,
+            DumpKind::RulesV6,
+            DumpKind::NeighboursV4,
+            DumpKind::NeighboursV6,
+        ] {
+            let bytes = make_request(kind, 17);
+            let message = NetlinkMessage::<RouteNetlinkMessage>::deserialize(&bytes).unwrap();
+            assert_eq!(message.header.flags, NLM_F_REQUEST | NLM_F_DUMP);
+            assert!(matches!(
+                message.payload,
+                NetlinkPayload::InnerMessage(
+                    RouteNetlinkMessage::GetLink(_)
+                        | RouteNetlinkMessage::GetAddress(_)
+                        | RouteNetlinkMessage::GetRoute(_)
+                        | RouteNetlinkMessage::GetRule(_)
+                        | RouteNetlinkMessage::GetNeighbour(_)
+                )
+            ));
+        }
+        let nexthop = make_nexthop_request(17);
+        assert_eq!(u16::from_ne_bytes(nexthop[4..6].try_into().unwrap()), 106);
+        assert_eq!(
+            u16::from_ne_bytes(nexthop[6..8].try_into().unwrap()),
+            NLM_F_REQUEST | NLM_F_DUMP
+        );
+    }
+
+    #[test]
+    fn kernel_permission_and_unsupported_errors_remain_distinct() {
+        assert!(matches!(
+            map_kernel_error(-libc::EPERM),
+            RouteReadError::PermissionDenied
+        ));
+        assert!(matches!(
+            map_kernel_error(-libc::EOPNOTSUPP),
+            RouteReadError::Unsupported
+        ));
+        assert!(matches!(
+            map_kernel_error(-libc::EIO),
+            RouteReadError::Kernel
+        ));
+    }
+
+    fn raw_netlink(message_type: u16, sequence: u32, flags: u16, payload: &[u8]) -> Vec<u8> {
+        let len = 16 + payload.len();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(len as u32).to_ne_bytes());
+        bytes.extend_from_slice(&message_type.to_ne_bytes());
+        bytes.extend_from_slice(&flags.to_ne_bytes());
+        bytes.extend_from_slice(&sequence.to_ne_bytes());
+        bytes.extend_from_slice(&0_u32.to_ne_bytes());
+        bytes.extend_from_slice(payload);
+        let padded = (bytes.len() + 3) & !3;
+        bytes.resize(padded, 0);
         bytes
     }
 
@@ -837,5 +1323,119 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
             .snapshots
             .retain(|entry| entry.id != id);
+    }
+
+    #[test]
+    fn raw_snapshot_requires_every_dump_capture_to_remain_available() {
+        let mut store = RawCaptureStore::default();
+        for id in ["route-snapshot-1", "route-snapshot-2"] {
+            assert!(store.record_datagram(id, "route-snapshot", &[1, 2, 3, 4]));
+            store.record_message_range(id, 0, (0, 4));
+            assert!(store.is_lossless(id));
+        }
+        assert!(store.snapshot_is_lossless("route-snapshot", 2));
+        assert!(!store.snapshot_is_lossless("route-snapshot", 3));
+    }
+
+    #[test]
+    fn nexthop_attributes_keep_order_flags_duplicates_and_opaque_values() {
+        let attrs = [
+            raw_attribute(1, &42_u32.to_ne_bytes(), &[]),
+            raw_attribute(0x8000 | 6_000, &[0x7a], &[0xa5, 0x5a, 0x11]),
+            raw_attribute(1, &43_u32.to_ne_bytes(), &[]),
+        ];
+        let payload = nexthop_payload(&attrs);
+        // The second identifier is a duplicate mandatory key, so decoding fails closed.
+        assert!(matches!(
+            parse_nexthop_message(&payload),
+            Err(RouteReadError::Decode)
+        ));
+
+        let payload = nexthop_payload(&attrs[..2]);
+        let parsed = parse_nexthop_message(&payload).unwrap();
+        assert_eq!(parsed.attributes.len(), 2);
+        assert_eq!(parsed.attributes[0].order, 0);
+        assert_eq!(parsed.attributes[1].order, 1);
+        assert_eq!(parsed.attributes[1].kind, 6_000);
+        assert_eq!(parsed.attributes[1].flags, 0x8000);
+        // Padding is preserved in the bounded raw capture, not reconstructed from typed NLAs.
+        let id = format!(
+            "nh-padding-{}",
+            NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        );
+        let datagram = raw_netlink(RTM_NEWNEXTHOP_TYPE, 31, NLM_F_MULTIPART, &payload);
+        assert!(capture_datagram(&id, &datagram));
+        let mut counters = RouteCounters::default();
+        let decoded = decode_nexthop_datagram(&datagram, 31, &mut counters, &id, 0).unwrap();
+        assert_eq!(decoded.0.len(), 1);
+        let captured = raw_store()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .datagrams(&id)
+            .unwrap();
+        assert_eq!(captured.1[0].0, datagram);
+        raw_store()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .snapshots
+            .retain(|entry| entry.id != id);
+    }
+
+    #[test]
+    fn nexthop_missing_id_bad_known_attribute_done_error_and_sequence_fail_visibly() {
+        assert!(matches!(
+            parse_nexthop_message(&nexthop_payload(&[])),
+            Err(RouteReadError::Decode)
+        ));
+        assert!(matches!(
+            parse_nexthop_message(&nexthop_payload(&[
+                raw_attribute(1, &1_u32.to_ne_bytes(), &[]),
+                raw_attribute(5, &[1, 2], &[]),
+            ])),
+            Err(RouteReadError::Decode)
+        ));
+
+        let mut counters = RouteCounters::default();
+        let row = raw_netlink(
+            RTM_NEWNEXTHOP_TYPE,
+            7,
+            NLM_F_MULTIPART,
+            &nexthop_payload(&[raw_attribute(1, &7_u32.to_ne_bytes(), &[])]),
+        );
+        let bad_done_payload = (-libc::EOPNOTSUPP).to_ne_bytes().to_vec();
+        let done = raw_netlink(NLMSG_DONE_TYPE, 7, NLM_F_MULTIPART, &bad_done_payload);
+        let mut combined = row;
+        combined.extend_from_slice(&done);
+        // The framing loop must process both messages in order and report the DONE status.
+        assert!(matches!(
+            decode_nexthop_datagram(&combined, 7, &mut counters, "nh-done", 0),
+            Err(RouteReadError::Unsupported)
+        ));
+        let error = raw_netlink(NLMSG_DONE_TYPE, 7, NLM_F_MULTIPART, &bad_done_payload);
+        assert!(matches!(
+            decode_nexthop_datagram(&error, 7, &mut counters, "nh-error", 0),
+            Err(RouteReadError::Unsupported)
+        ));
+        let row = raw_netlink(
+            RTM_NEWNEXTHOP_TYPE,
+            7,
+            NLM_F_MULTIPART | NLM_F_DUMP_INTR,
+            &nexthop_payload(&[raw_attribute(1, &7_u32.to_ne_bytes(), &[])]),
+        );
+        assert!(matches!(
+            decode_nexthop_datagram(&row, 7, &mut counters, "nh-intr", 0),
+            Err(RouteReadError::Incomplete)
+        ));
+        assert!(matches!(
+            decode_nexthop_datagram(&error, 8, &mut counters, "nh-sequence", 0),
+            Err(RouteReadError::SequenceMismatch)
+        ));
+        assert!(matches!(
+            decode_nexthop_datagram(&[0; 9], 1, &mut counters, "nh-truncated", 0),
+            Err(RouteReadError::Decode)
+        ));
+        assert!(counters.decode_errors >= 1);
+        assert!(counters.sequence_mismatch >= 1);
+        assert!(counters.dump_interrupted >= 1);
     }
 }

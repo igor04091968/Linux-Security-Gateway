@@ -7,7 +7,7 @@
 |Платформа и установка|Уже установленный поддерживаемый Debian/Ubuntu, DEB и systemd; базовые kernel nf_tables, conntrack, bridge, XFRM, tc|LSG не поставляет ядро или rootfs и не меняет host config при установке. Точные distro/kernel versions выбираются после теста. См. [standalone](STANDALONE_ARCHITECTURE.md) и [DEB design](INSTALLATION_DESIGN.md)|
 |API|Rust stable, Axum, Tokio, Tower, serde|Типизированные extractors, таймауты и лимиты. Явный контракт API, запрет неизвестных полей. tower-http добавлять по нужным features|
 |Клиент|Leptos CSR, wasm-bindgen, локальные статические файлы|Один язык для DTO и форм. Серверные функции с системными полномочиями исключены. Измерить начальную загрузку и доступность без мыши|
-|Адреса и сеть|[ipnet](https://docs.rs/ipnet/), [rtnetlink](https://docs.rs/rtnetlink/)|Канонические префиксы и асинхронный RTNL. Потеря событий требует полного dump. Для отсутствующих атрибутов оценить netlink-packet-route|
+|Адреса и сеть|`netlink-sys 0.9.0`, `netlink-packet-core 0.9.0`, `netlink-packet-route 0.34.0` в `lsg-agent`|Общий raw-first, bounded `NETLINK_ROUTE` receive path. В TASK-003.1/003.2 используются только явные RTM_GET dump; typed projection не заменяет raw snapshot. `rtnetlink`/`netlink-proto` не подключены в production agent из-за ранее доказанного silent drop в decode path|
 |Firewall|[`nftables-rs 0.6.3`](https://github.com/nftables-rs/nftables-rs) — **preferred candidate**, не одобренная dependency; системный nft JSON API внутри `lsg-agent`|Условное решение из-за потери неизвестных fields и ограниченных numeric типов. Строгий parser/round-trip guard, distro version matrix и namespace проверки обязательны. Никакого полного ruleset flush. Сравнение с libnftnl/Netlink приведено в [оценке](NFTABLES_RS_EVALUATION.md)|
 |Данные|[rusqlite](https://docs.rs/rusqlite/), SQLite локально, один writer|Ревизии, CAS и outbox одной транзакцией. Отдельная серверная БД не нужна. Испытать питание и заполнение диска|
 |Опыт аналогов|pfSense Save/Apply, OPNsense MVC и [configd](https://docs.opnsense.org/development/backend/configd.html)|Сохранить разделение UI и системных действий. Ввести строгие операции вместо пользовательских шаблонов команд|
@@ -33,5 +33,16 @@
 |netlink-packet-core|0.9.0|Typed Netlink framing API для fixture decoder|MIT|Не открывает socket и не transport|
 |netlink-packet-netfilter|0.4.0|Offline NETLINK_NETFILTER message projection|MIT|Только синтетические fixtures; не production kernel reader|
 
-Все crates Netlink вынесены в отдельный `lsg-netfilter`; этот crate не является dependency `lsg-api`, `lsg-web`, `lsg-agent` или `lsgctl`. `rustables`, `nftnl-rs`, `nft`, `iptables`, `ip`, `tc`, `wg`, `rtnetlink`, `netlink-sys` и другие адаптерные зависимости в текущем workspace не подключены. Сведения о direct crate licenses сверены с опубликованными Cargo manifests; это не заменяет будущий полный license/SBOM review транзитивных release artifacts.
+`netlink-packet-netfilter 0.4.0` используется только offline в `lsg-netfilter`; он не является dependency API/WASM/agent. `netlink-sys 0.9.0`, `netlink-packet-core 0.9.0`, `netlink-packet-route 0.34.0` подключены только в `lsg-agent`. В runtime маршрутизации пока используется узкий локальный NHA parser, потому что pinned packet-route не типизирует RTM_NEWNEXTHOP. Прямые версии и лицензии должны сверяться по Cargo.lock и crate manifests; матрица не означает поддержку всех версий ядра. `rustables`, `nftnl-rs`, `nft`, `iptables`, `ip`, `tc`, `wg`, `rtnetlink` и `netlink-proto` в production dependency graph отсутствуют. Тестовый runtime harness может вызывать заранее установленные `ip -j` только как независимый oracle; приложение его не запускает. Это не заменяет полный license/SBOM review транзитивных release artifacts.
+
+## TASK-003.2 · Read-only routing stack
+
+|Компонент|Фактическая версия|Использование|Прямая лицензия|
+|---|---:|---|---|
+|`netlink-sys`|0.9.0|Непривилегированный `NETLINK_ROUTE` socket|MIT|
+|`netlink-packet-core`|0.9.0|Netlink message framing/typed payloads|MIT|
+|`netlink-packet-route`|0.34.0|Typed link/route/rule/neighbour projection|MIT|
+|`tokio`|1.54.2|Общий async runtime и bounded socket I/O|MIT|
+
+`RTM_GETNEXTHOP`/`RTM_NEWNEXTHOP` не представлены закреплённым packet-route типом. Ограниченный decoder приложения понимает проверенные NHA ID, group, group type, blackhole, OIF и gateway; неизвестные NLA остаются opaque, malformed обязательные поля завершают dump ошибкой. Kernel extensions вне реализованного подмножества имеют явный `unsupported`/opaque результат.
 

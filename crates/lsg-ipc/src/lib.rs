@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const IPC_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -30,6 +30,7 @@ pub enum AgentCommand {
     GetInterface { ifindex: u32 },
     ListInterfaceAddresses { ifindex: u32 },
     GetInterfaceStatistics { ifindex: u32 },
+    GetRoutingSnapshot,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -64,6 +65,11 @@ pub enum AgentResult {
         component: String,
         version: String,
         payload: Box<lsg_core::AgentNetworkResponse>,
+    },
+    Routing {
+        component: String,
+        version: String,
+        payload: Box<lsg_core::AgentRoutingResponse>,
     },
 }
 

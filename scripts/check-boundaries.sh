@@ -20,8 +20,12 @@ if rg -n '\.(set_link|add_link|del_link|add_address|del_address|add_route|del_ro
 fi
 
 if ! rg -q 'RouteNetlinkMessage::GetLink\(' crates/lsg-agent/src/raw_route.rs ||
-   ! rg -q 'RouteNetlinkMessage::GetAddress\(' crates/lsg-agent/src/raw_route.rs; then
-    echo "Discovery должен использовать только RTM_GETLINK и RTM_GETADDR" >&2
+   ! rg -q 'RouteNetlinkMessage::GetAddress\(' crates/lsg-agent/src/raw_route.rs ||
+   ! rg -q 'RouteNetlinkMessage::GetRoute\(' crates/lsg-agent/src/raw_route.rs ||
+   ! rg -q 'RouteNetlinkMessage::GetRule\(' crates/lsg-agent/src/raw_route.rs ||
+   ! rg -q 'RouteNetlinkMessage::GetNeighbour\(' crates/lsg-agent/src/raw_route.rs ||
+   ! rg -q 'RTM_GETNEXTHOP_TYPE: u16 = 106' crates/lsg-agent/src/raw_route.rs; then
+    echo "Read-only discovery должен ограничиваться разрешёнными RTM_GET* dump запросами" >&2
     exit 1
 fi
 
@@ -35,4 +39,4 @@ if cargo tree --locked -p lsg-agent --edges normal | rg -n '(^| )rtnetlink v|(^|
     exit 1
 fi
 
-echo "Проверка границ: interface agent выполняет только RTM_GETLINK/RTM_GETADDR; API/WASM не имеют Netlink доступа."
+echo "Проверка границ: agent отправляет только allowlisted NETLINK_ROUTE RTM_GET* dumps; API/WASM не имеют Netlink доступа."

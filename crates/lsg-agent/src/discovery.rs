@@ -152,6 +152,8 @@ fn route_error_code(error: super::raw_route::RouteReadError) -> &'static str {
         RouteReadError::Decode => "netlink_decode_error",
         RouteReadError::SequenceMismatch => "netlink_sequence_mismatch",
         RouteReadError::Kernel => "netlink_kernel_error",
+        RouteReadError::Unsupported => "unsupported_kernel_operation",
+        RouteReadError::Timeout => "netlink_timeout",
         RouteReadError::UnexpectedMessage | RouteReadError::Incomplete => "snapshot_incomplete",
     }
 }
@@ -304,7 +306,7 @@ fn capability(
     }
 }
 
-fn format_utc(seconds: u64, nanos: u32) -> String {
+pub(super) fn format_utc(seconds: u64, nanos: u32) -> String {
     let days = (seconds / 86_400) as i64;
     let day_seconds = seconds % 86_400;
     let (year, month, day) = civil_from_days(days);

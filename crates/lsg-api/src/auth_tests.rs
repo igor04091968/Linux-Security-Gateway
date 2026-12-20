@@ -47,8 +47,12 @@ async fn fixture_with_discovery(
             ipc_socket,
             agent_uid: unsafe { libc::geteuid() },
             local_discovery_enabled,
+            local_routing_enabled: false,
         },
         security: security.clone(),
+        routing_cache: Arc::default(),
+        routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        routing_last_refresh: Arc::default(),
     };
     (
         app(
@@ -194,6 +198,134 @@ async fn interface_discovery_is_authenticated_and_uses_network_permission() {
 }
 
 #[tokio::test]
+async fn routing_api_is_session_protected_and_source_stays_disabled_by_default() {
+    let (router, _, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
+    let unauthenticated = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes",
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    let response = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?offset=0&limit=10",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = json(response).await;
+    assert_eq!(body["code"], "source_disabled");
+    assert_eq!(body["state"], "disabled");
+}
+
+#[tokio::test]
+async fn demo_routing_api_filters_and_paginates_without_live_data() {
+    let (router, security, grant) = fixture(RunMode::Demo, Role::SecurityAuditor).await;
+    let response = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?family=ipv4&limit=1",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["source"], "synthetic_demo");
+    assert_eq!(body["state"], "complete");
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["family"], "ipv4");
+
+    let filtered = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?family=ipv4&table=254&interface=demo0&gateway=192.0.2.1&protocol=static&route_type=unicast",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(filtered.status(), StatusCode::OK);
+    let filtered = json(filtered).await;
+    assert_eq!(filtered["total"], 1);
+    assert_eq!(filtered["items"][0]["table_id"], 254);
+
+    let invalid_table = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?table=not-a-table",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(invalid_table.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json(invalid_table).await["code"], "invalid_filter");
+
+    let response = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?q=2001%3Adb8&offset=0&limit=10",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    let body = json(response).await;
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["family"], "ipv6");
+
+    let invalid = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?limit=1000",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json(invalid).await["code"], "invalid_pagination");
+
+    let invalid_number = send(
+        &router,
+        Method::GET,
+        "/api/v1/network/routing/routes?limit=not-a-number",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(invalid_number.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json(invalid_number).await["code"], "invalid_pagination");
+
+    let events = security.audit(100, false).await.unwrap();
+    assert!(events.iter().any(|event| {
+        event.operation == "network.routing.read"
+            && event.object == "routing/routes"
+            && event.result == "success"
+    }));
+}
+
+#[tokio::test]
 async fn missing_discovery_agent_returns_structured_unavailable_error() {
     let directory = tempfile::tempdir().unwrap();
     let (router, _, grant) = fixture_with_discovery(
@@ -306,8 +438,12 @@ async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
             ipc_socket: None,
             agent_uid: unsafe { libc::geteuid() },
             local_discovery_enabled: false,
+            local_routing_enabled: false,
         },
         security,
+        routing_cache: Arc::default(),
+        routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        routing_last_refresh: Arc::default(),
     };
     let router = app(state, PathBuf::from("missing"));
     let body = serde_json::json!({"username":"owner", "password":TEST_PASSWORD});
@@ -750,8 +886,12 @@ async fn ipc_api_uses_typed_protocol_and_checks_agent_peer_uid() {
             ipc_socket: Some(socket),
             agent_uid: unsafe { libc::geteuid() },
             local_discovery_enabled: false,
+            local_routing_enabled: false,
         },
         security,
+        routing_cache: Arc::default(),
+        routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        routing_last_refresh: Arc::default(),
     };
     let router = app(state, PathBuf::from("missing"));
     let result = send(

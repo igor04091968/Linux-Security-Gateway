@@ -1,6 +1,6 @@
-# Локальный IPC TASK-002 / TASK-003.1
+# Локальный IPC TASK-002 / TASK-003.2
 
-Протокол `lsg-api` ↔ `lsg-agent` использует Unix Domain Socket и версию `2`. Несовместимая версия отвергается. Протокол остаётся локальным непривилегированным прототипом; для systemd с разными UID нужна отдельная модель service accounts и прав socket.
+Протокол `lsg-api` ↔ `lsg-agent` использует Unix Domain Socket и версию `4`. Несовместимая версия отвергается. Протокол остаётся локальным непривилегированным прототипом; для systemd с разными UID нужна отдельная модель service accounts и прав socket.
 
 ## Транспорт и проверка peer
 
@@ -22,18 +22,20 @@ Read-only discovery команды доступны лишь после явно
 - `list_interface_addresses { ifindex }` → адреса указанного интерфейса;
 - `get_interface_statistics { ifindex }` → статистика указанного интерфейса.
 
+Read-only routing discovery включается отдельно запуском `lsg-agent --listen <private-socket-path> --readonly-routing-discovery`. Команда `get_routing_snapshot` не принимает пользовательских параметров и выполняет только последовательные dump запросы `RTM_GETLINK`, `RTM_GETROUTE`, `RTM_GETRULE`, `RTM_GETNEIGH`, `RTM_GETNEXTHOP`. Она возвращает `AgentRoutingResponse` с typed `RoutingSnapshot`, per-family status и агрегированной диагностикой. Запрос API не может указать raw Netlink, namespace, путь, семейство/тип сообщения или системную команду.
+
 Команд для сетевой записи, shell, произвольных Netlink messages, nftables или чтения conntrack нет. API не принимает аргументы, позволяющие выбрать Netlink family или message type.
 
-Пример запроса версии протокола 2:
+Пример запроса версии протокола 4:
 
 ```json
-{"protocol_version":2,"request_id":"lsg-ipc-1","command":"list_interfaces"}
+{"protocol_version":4,"request_id":"lsg-ipc-1","command":"get_routing_snapshot"}
 ```
 
-Успешный discovery ответ содержит `status=discovery`, компонент и версию агента, а также `AgentNetworkResponse` со snapshot metadata и typed интерфейсами. Ошибки имеют только фиксированный код: например `discovery_disabled`, `permission_denied`, `snapshot_incomplete`, `netlink_error` или `interface_not_found`. Необработанное сообщение/ошибка не превращается в пустой список.
+Успешный interface discovery ответ содержит `status=discovery` и `AgentNetworkResponse`; routing ответ содержит `status=routing` и `AgentRoutingResponse`. Ошибки транспорта имеют только фиксированный код: например `discovery_disabled`, `routing_discovery_disabled`, `permission_denied`, `snapshot_incomplete`, `netlink_error` или `interface_not_found`. Ошибка dump кодируется в per-subsystem status и не превращается в пустой успешный результат.
 
 ## Ограничения и доказательства
 
 Netlink dependency находится только в `lsg-agent`; API отправляет typed IPC команды, frontend читает только REST DTO. Discovery отдельно выключен в API и агенте, его флаги не включаются автоматически. Agent не запускается автоматически.
 
-Офлайн-тесты проверяют сериализацию allowlist-команд, запрет неизвестных команд/версий/полей, неверного `ifindex`, oversized/malformed frames и peer UID predicate. Runtime discovery проверяется отдельно в локальном namespace без root/capabilities. Проверка между разными OS UID, systemd sandboxing и production IPC isolation не подтверждены.
+Офлайн-тесты проверяют сериализацию allowlist-команд, запрет неизвестных команд/версий/полей, неверного `ifindex`, oversized/malformed frames и peer UID predicate. Routing raw captures остаются внутри агента и не пересекают IPC. Runtime discovery проверяется отдельно в локальном namespace без root/capabilities. Проверка между разными OS UID, systemd sandboxing и production IPC isolation не подтверждены.

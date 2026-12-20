@@ -17,10 +17,15 @@ use tokio::{
 
 mod discovery;
 mod raw_route;
+mod routing;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-async fn serve(path: PathBuf, readonly_discovery: bool) -> Result<(), Box<dyn std::error::Error>> {
+async fn serve(
+    path: PathBuf,
+    readonly_discovery: bool,
+    readonly_routing: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     if unsafe { libc::geteuid() } == 0 {
         return Err("lsg-agent не должен запускаться от root".into());
     }
@@ -56,7 +61,7 @@ async fn serve(path: PathBuf, readonly_discovery: bool) -> Result<(), Box<dyn st
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;
                 tokio::spawn(async move {
-                    let _ = handle(stream, socket_uid, readonly_discovery).await;
+                let _ = handle(stream, socket_uid, readonly_discovery, readonly_routing).await;
                 });
             }
             _ = tokio::signal::ctrl_c() => break,
@@ -78,6 +83,7 @@ async fn handle(
     mut stream: UnixStream,
     socket_uid: u32,
     readonly_discovery: bool,
+    readonly_routing: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let peer = stream.peer_cred()?;
     if !authorized_peer(peer.uid(), socket_uid, unsafe { libc::geteuid() }) {
@@ -86,7 +92,7 @@ async fn handle(
     let result = timeout(REQUEST_TIMEOUT, async {
         let frame = lsg_ipc::read_frame(&mut stream).await?;
         let request = lsg_ipc::decode_request(&frame)?;
-        let response = response(request, readonly_discovery).await;
+        let response = response(request, readonly_discovery, readonly_routing).await;
         let encoded = serde_json::to_vec(&response)?;
         if encoded.len() > MAX_FRAME_BYTES {
             return Err::<(), Box<dyn std::error::Error + Send + Sync>>(
@@ -108,7 +114,11 @@ fn authorized_peer(peer_uid: u32, socket_uid: u32, agent_uid: u32) -> bool {
     peer_uid == socket_uid && peer_uid == agent_uid
 }
 
-async fn response(request: AgentRequest, readonly_discovery: bool) -> AgentResponse {
+async fn response(
+    request: AgentRequest,
+    readonly_discovery: bool,
+    readonly_routing: bool,
+) -> AgentResponse {
     let version = env!("CARGO_PKG_VERSION").to_owned();
     let result = if request.protocol_version != PROTOCOL_VERSION {
         AgentResult::Error {
@@ -121,13 +131,13 @@ async fn response(request: AgentRequest, readonly_discovery: bool) -> AgentRespo
             AgentCommand::Capabilities => AgentResult::Ok {
                 component: "lsg-agent".into(),
                 version,
-                capabilities: registered_capabilities(readonly_discovery),
+                capabilities: registered_capabilities(readonly_discovery, readonly_routing),
                 self_test: "not_requested".into(),
             },
             AgentCommand::SelfTest => AgentResult::Ok {
                 component: "lsg-agent".into(),
                 version,
-                capabilities: registered_capabilities(readonly_discovery),
+                capabilities: registered_capabilities(readonly_discovery, readonly_routing),
                 self_test: "passed_no_privileged_operations_registered".into(),
             },
             command @ (AgentCommand::ListInterfaces
@@ -149,6 +159,19 @@ async fn response(request: AgentRequest, readonly_discovery: bool) -> AgentRespo
                     }
                 }
             }
+            AgentCommand::GetRoutingSnapshot => {
+                if !readonly_routing {
+                    AgentResult::Error {
+                        code: "routing_discovery_disabled".into(),
+                    }
+                } else {
+                    AgentResult::Routing {
+                        component: "lsg-agent".into(),
+                        version,
+                        payload: Box::new(routing::execute().await),
+                    }
+                }
+            }
         }
     };
     AgentResponse {
@@ -158,7 +181,7 @@ async fn response(request: AgentRequest, readonly_discovery: bool) -> AgentRespo
     }
 }
 
-fn registered_capabilities(readonly_discovery: bool) -> Vec<String> {
+fn registered_capabilities(readonly_discovery: bool, readonly_routing: bool) -> Vec<String> {
     let mut capabilities = vec![
         "ping".into(),
         "version".into(),
@@ -172,6 +195,9 @@ fn registered_capabilities(readonly_discovery: bool) -> Vec<String> {
             "list_interface_addresses".into(),
             "get_interface_statistics".into(),
         ]);
+    }
+    if readonly_routing {
+        capabilities.push("get_routing_snapshot".into());
     }
     capabilities
 }
@@ -202,8 +228,23 @@ fn main() {
                 std::process::exit(2);
             };
             let remaining: Vec<_> = args.collect();
-            let readonly_discovery = remaining.as_slice() == ["--readonly-interface-discovery"];
-            if !remaining.is_empty() && !readonly_discovery {
+            let readonly_discovery = remaining
+                .iter()
+                .any(|arg| arg == "--readonly-interface-discovery");
+            let readonly_routing = remaining
+                .iter()
+                .any(|arg| arg == "--readonly-routing-discovery");
+            if remaining.iter().any(|arg| {
+                !matches!(
+                    arg.as_str(),
+                    "--readonly-interface-discovery" | "--readonly-routing-discovery"
+                )
+            }) || remaining
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != remaining.len()
+            {
                 eprintln!("Неизвестный параметр lsg-agent");
                 std::process::exit(2);
             }
@@ -218,16 +259,18 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            if let Err(error) =
-                runtime.block_on(serve(Path::new(&path).to_path_buf(), readonly_discovery))
-            {
+            if let Err(error) = runtime.block_on(serve(
+                Path::new(&path).to_path_buf(),
+                readonly_discovery,
+                readonly_routing,
+            )) {
                 eprintln!("lsg-agent: {error}");
                 std::process::exit(1);
             }
         }
         _ => {
             eprintln!(
-                "Использование: lsg-agent --version | --self-test | --listen <private-socket-path> [--readonly-interface-discovery]"
+                "Использование: lsg-agent --version | --self-test | --listen <private-socket-path> [--readonly-interface-discovery] [--readonly-routing-discovery]"
             );
             std::process::exit(2);
         }
@@ -250,8 +293,9 @@ mod tests {
             "get_interface",
             "list_interface_addresses",
             "get_interface_statistics",
+            "get_routing_snapshot",
         ];
-        assert_eq!(known.len(), 8);
+        assert_eq!(known.len(), 9);
         assert!(
             decode_request(br#"{"protocol_version":1,"request_id":"x","command":"shell"}"#)
                 .is_err()
@@ -260,12 +304,18 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_is_disabled_by_default_and_explicitly_capability_gated() {
-        let disabled = response(request(AgentCommand::ListInterfaces), false).await;
+        let disabled = response(request(AgentCommand::ListInterfaces), false, false).await;
         assert!(matches!(
             disabled.result,
             AgentResult::Error { ref code } if code == "discovery_disabled"
         ));
-        let capabilities = response(request(AgentCommand::Capabilities), false).await;
+        let routing_disabled =
+            response(request(AgentCommand::GetRoutingSnapshot), false, false).await;
+        assert!(matches!(
+            routing_disabled.result,
+            AgentResult::Error { ref code } if code == "routing_discovery_disabled"
+        ));
+        let capabilities = response(request(AgentCommand::Capabilities), false, false).await;
         assert!(matches!(
             capabilities.result,
             AgentResult::Ok { capabilities, .. }
@@ -275,7 +325,7 @@ mod tests {
 
     #[tokio::test]
     async fn self_test_does_not_open_a_netlink_socket() {
-        let response = response(request(AgentCommand::SelfTest), false).await;
+        let response = response(request(AgentCommand::SelfTest), false, false).await;
         assert!(matches!(response.result, AgentResult::Ok { .. }));
     }
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 mod catalog;
 mod health;
 mod network;
+mod routing;
 mod rules;
 mod version;
 
@@ -15,6 +16,11 @@ pub use network::{
     DiscoverySource, DiscoveryState, InterfaceAddress, InterfaceKind, InterfaceState,
     InterfaceStatistics, NetworkApiError, NetworkInterface, NetworkNamespaceIdentity,
     NetworkSnapshot, OpaqueAttribute, OrphanAddressRecord, SnapshotCapabilityState,
+};
+pub use routing::{
+    AgentRoutingResponse, NeighbourRecord, NexthopGroupMember, NexthopRecord, PolicyRuleRecord,
+    RouteMetricValue, RoutePath, RouteRecord, RoutingDataState, RoutingDiagnostics, RoutingPage,
+    RoutingSnapshot, RoutingStructuredError, RoutingSubsystemStatus, RoutingTable,
 };
 pub use rules::{
     ChainMetadata, Editability, ExpressionView, RuleAction, RuleDataState, RuleRecord,

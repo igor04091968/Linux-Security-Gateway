@@ -4,6 +4,8 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     str::FromStr,
+    sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use axum::{
@@ -15,9 +17,9 @@ use axum::{
     routing::get,
 };
 use lsg_core::{
-    AgentNetworkResponse, Capability, CapabilityState, ChainMetadata, Editability, ExpressionView,
-    HealthReport, NavigationCatalog, NetworkApiError, ReadinessReport, RuleAction, RuleDataState,
-    RuleRecord, RulesResponse, RunMode, VersionReport,
+    AgentNetworkResponse, AgentRoutingResponse, Capability, CapabilityState, ChainMetadata,
+    Editability, ExpressionView, HealthReport, NavigationCatalog, NetworkApiError, ReadinessReport,
+    RuleAction, RuleDataState, RuleRecord, RulesResponse, RunMode, VersionReport,
 };
 use lsg_security::SecurityStore;
 use tokio::net::TcpListener;
@@ -26,6 +28,9 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
 mod auth;
+mod routing_api;
+
+use routing_api::{routing_collection, routing_route_detail};
 
 #[derive(Clone)]
 pub(crate) struct ServerConfig {
@@ -36,12 +41,16 @@ pub(crate) struct ServerConfig {
     ipc_socket: Option<PathBuf>,
     agent_uid: u32,
     local_discovery_enabled: bool,
+    local_routing_enabled: bool,
 }
 
 #[derive(Clone)]
 pub(crate) struct AppState {
     config: ServerConfig,
     security: SecurityStore,
+    routing_cache: Arc<Mutex<Option<(Instant, AgentRoutingResponse)>>>,
+    routing_refresh_gate: Arc<tokio::sync::Semaphore>,
+    routing_last_refresh: Arc<Mutex<Option<Instant>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +117,16 @@ fn local_discovery_from_env() -> Result<bool, String> {
         Ok("1") => Ok(true),
         Ok(_) | Err(env::VarError::NotUnicode(_)) => {
             Err("LSG_LOCAL_DISCOVERY принимает только 0 или 1".into())
+        }
+    }
+}
+
+fn local_routing_from_env() -> Result<bool, String> {
+    match env::var("LSG_LOCAL_ROUTING_DISCOVERY").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("0") => Ok(false),
+        Ok("1") => Ok(true),
+        Ok(_) | Err(env::VarError::NotUnicode(_)) => {
+            Err("LSG_LOCAL_ROUTING_DISCOVERY принимает только 0 или 1".into())
         }
     }
 }
@@ -209,6 +228,8 @@ fn app(state: AppState, root: PathBuf) -> Router {
             "/network/interfaces/{ifindex}/statistics",
             get(network_interface_statistics),
         )
+        .route("/network/routing/{collection}", get(routing_collection))
+        .route("/network/routing/routes/{order}", get(routing_route_detail))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,
@@ -273,10 +294,10 @@ async fn capabilities(
     )
     .await?;
     let mut result = NavigationCatalog::current(state.config.mode);
-    result.data_source = if state.config.local_discovery_enabled {
-        "local_read_only_netlink_route".into()
-    } else if state.config.mode == RunMode::Demo {
+    result.data_source = if state.config.mode == RunMode::Demo {
         "synthetic_demo".into()
+    } else if state.config.local_discovery_enabled || state.config.local_routing_enabled {
+        "local_read_only_netlink_route".into()
     } else {
         "disabled".into()
     };
@@ -684,6 +705,13 @@ async fn network_agent_request(
                 StatusCode::BAD_GATEWAY,
                 "agent_response_mismatch",
                 "Агент вернул ответ другого типа.",
+                false,
+                &meta.request_id,
+            )),
+            lsg_ipc::AgentResult::Routing { .. } => Err(discovery_error_response(
+                StatusCode::BAD_GATEWAY,
+                "agent_response_mismatch",
+                "Агент вернул данные маршрутизации вместо данных интерфейсов.",
                 false,
                 &meta.request_id,
             )),
@@ -1247,8 +1275,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let allowed = allowed_hosts(address).map_err(std::io::Error::other)?;
     let security = SecurityStore::connect(&database_url().map_err(std::io::Error::other)?).await?;
     let local_discovery_enabled = local_discovery_from_env().map_err(std::io::Error::other)?;
+    let local_routing_enabled = local_routing_from_env().map_err(std::io::Error::other)?;
     let ipc_socket = env::var_os("LSG_IPC_SOCKET").map(PathBuf::from);
-    if local_discovery_enabled && ipc_socket.is_none() {
+    if (local_discovery_enabled || local_routing_enabled) && ipc_socket.is_none() {
         return Err(
             "LSG_LOCAL_DISCOVERY=1 требует LSG_IPC_SOCKET; lsg-agent не запускается автоматически"
                 .into(),
@@ -1263,8 +1292,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ipc_socket,
             agent_uid: configured_agent_uid().map_err(std::io::Error::other)?,
             local_discovery_enabled,
+            local_routing_enabled,
         },
         security,
+        routing_cache: Arc::default(),
+        routing_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        routing_last_refresh: Arc::default(),
     };
     let scheme = if tls.is_some() { "https" } else { "http" };
     tracing::info!(bind = %address, mode = mode.label(), tls = tls.is_some(), web_root = %root.display(), version = env!("CARGO_PKG_VERSION"), "LSG локальный сервер запущен");

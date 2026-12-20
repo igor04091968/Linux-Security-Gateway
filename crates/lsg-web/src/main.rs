@@ -4,7 +4,8 @@ use leptos::{ev, prelude::*, task::spawn_local};
 use lsg_core::{
     AgentNetworkResponse, CapabilityState, DiscoverySource, DiscoveryState, HealthReport,
     InterfaceKind, InterfaceState, NavigationCatalog, NetworkApiError, NetworkInterface,
-    ReadinessReport, RuleDataState, RuleRecord, RulesResponse, RunMode, VersionReport,
+    ReadinessReport, RoutingDiagnostics, RoutingSubsystemStatus, RuleDataState, RuleRecord,
+    RulesResponse, RunMode, VersionReport,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::JsCast;
@@ -93,6 +94,34 @@ struct AuditRecord {
 #[derive(Clone, Debug, Deserialize)]
 struct AuditList {
     events: Vec<AuditRecord>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct RoutingView {
+    snapshot_id: String,
+    captured_at_utc: String,
+    collection_duration_ms: u64,
+    source: String,
+    state: String,
+    status: Vec<RoutingSubsystemStatus>,
+    diagnostics: RoutingDiagnostics,
+    total: usize,
+    offset: usize,
+    limit: usize,
+    items: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RoutingDisplayMeta {
+    source_label: String,
+    state: String,
+    captured_at_utc: String,
+    snapshot_id: String,
+    status_count: usize,
+    source: String,
+    duration_ms: u64,
+    diagnostics: RoutingDiagnostics,
+    status_summary: String,
 }
 
 async fn get_json<T: DeserializeOwned>(path: &str) -> Result<T, String> {
@@ -460,6 +489,12 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
             {if has_page_permission(&path, &auth.permissions) {
                 match path.as_str() {
                 "/firewall/rules" => view! { <RulesPage/> }.into_any(),
+                "/diagnostics/routes" => view! { <RoutingPage collection="routes" title="Routes"/> }.into_any(),
+                "/diagnostics/routing-tables" => view! { <RoutingPage collection="tables" title="Routing Tables"/> }.into_any(),
+                "/diagnostics/policy-routing" => view! { <RoutingPage collection="policy-rules" title="Policy Routing"/> }.into_any(),
+                "/diagnostics/arp" => view! { <RoutingPage collection="neighbours" title="ARP Table" family="ipv4"/> }.into_any(),
+                "/diagnostics/ndp" => view! { <RoutingPage collection="neighbours" title="NDP Table" family="ipv6"/> }.into_any(),
+                "/diagnostics/nexthops" => view! { <RoutingPage collection="nexthops" title="Nexthops"/> }.into_any(),
                 "/interfaces/assignments" => view! { <NetworkPage category="all".to_owned() /> }.into_any(),
                 "/interfaces/vlans" => view! { <NetworkPage category="vlan".to_owned() /> }.into_any(),
                 "/interfaces/bridges" => view! { <NetworkPage category="bridge".to_owned() /> }.into_any(),
@@ -490,6 +525,12 @@ fn has_page_permission(path: &str, permissions: &[String]) -> bool {
         | "/interfaces/bridges"
         | "/interfaces/bonds"
         | "/status/interfaces" => Some("network.interfaces.view"),
+        "/diagnostics/routes"
+        | "/diagnostics/routing-tables"
+        | "/diagnostics/policy-routing"
+        | "/diagnostics/arp"
+        | "/diagnostics/ndp"
+        | "/diagnostics/nexthops" => Some("diagnostics.view"),
         "/system/groups" => Some("roles.view"),
         "/status/authentication-logs" => Some("auth_logs.view"),
         "/status/audit-logs" => Some("audit.view"),
@@ -522,6 +563,12 @@ fn route_breadcrumb(path: &str) -> String {
         "/interfaces/bridges" => "Interfaces / Bridges".to_owned(),
         "/interfaces/bonds" => "Interfaces / Bonds".to_owned(),
         "/status/interfaces" => "Status / Interfaces".to_owned(),
+        "/diagnostics/routes" => "Diagnostics / Routes".to_owned(),
+        "/diagnostics/routing-tables" => "Diagnostics / Routing Tables".to_owned(),
+        "/diagnostics/policy-routing" => "Diagnostics / Policy Routing".to_owned(),
+        "/diagnostics/arp" => "Diagnostics / ARP Table".to_owned(),
+        "/diagnostics/ndp" => "Diagnostics / NDP Table".to_owned(),
+        "/diagnostics/nexthops" => "Diagnostics / Nexthops".to_owned(),
         "/status/system" => "Status / System".to_owned(),
         "/help/about" => "Help / About LSG".to_owned(),
         "/" => "Dashboard".to_owned(),
@@ -546,6 +593,341 @@ fn load_users(
         }
         loading.set(false);
     });
+}
+
+fn query_component(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(output, "%{byte:02X}");
+        }
+    }
+    output
+}
+
+async fn get_routing_view(url: &str) -> Result<RoutingView, String> {
+    let response = Request::get(url)
+        .send()
+        .await
+        .map_err(|_| "API маршрутизации недоступен; повторите запрос.".to_owned())?;
+    if !response.ok() {
+        let status = response.status();
+        if let Ok(problem) = response.json::<serde_json::Value>().await {
+            let code = problem
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("routing_error");
+            let message = problem
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Ошибка получения маршрутизации.");
+            return Err(format!("{message} [{code}]").to_owned());
+        }
+        return Err(format!("API маршрутизации вернул HTTP {status}"));
+    }
+    response
+        .json()
+        .await
+        .map_err(|_| "API вернул некорректный ответ маршрутизации.".to_owned())
+}
+
+fn routing_field(item: &serde_json::Value, key: &str) -> String {
+    item.get(key)
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string())
+        })
+        .unwrap_or_else(|| "—".to_owned())
+}
+
+fn routing_main_value(collection: &str, item: &serde_json::Value) -> String {
+    match collection {
+        "routes" => routing_field(item, "destination"),
+        "tables" => format!(
+            "{} · {}",
+            routing_field(item, "id"),
+            routing_field(item, "name")
+        ),
+        "policy-rules" => format!("Priority {}", routing_field(item, "priority")),
+        "neighbours" => routing_field(item, "address"),
+        "nexthops" => format!("Nexthop {}", routing_field(item, "id")),
+        _ => "—".to_owned(),
+    }
+}
+
+fn routing_related_value(collection: &str, item: &serde_json::Value) -> String {
+    match collection {
+        "routes" => routing_field(item, "output_interface_name"),
+        "tables" => format!("{} маршрутов", routing_field(item, "route_count")),
+        "policy-rules" => format!(
+            "{} → {}",
+            routing_field(item, "source"),
+            routing_field(item, "destination")
+        ),
+        "neighbours" => routing_field(item, "interface_name"),
+        "nexthops" => routing_field(item, "output_interface_name"),
+        _ => "—".to_owned(),
+    }
+}
+
+fn routing_detail_value(collection: &str, item: &serde_json::Value) -> String {
+    match collection {
+        "routes" => {
+            let multipath = item
+                .get("multipath")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            if multipath > 1 {
+                format!("ECMP · {multipath} paths")
+            } else {
+                routing_field(item, "gateway")
+            }
+        }
+        "tables" => routing_field(item, "family"),
+        "policy-rules" => format!(
+            "{} · fwmark {}",
+            routing_field(item, "action"),
+            routing_field(item, "fwmark")
+        ),
+        "neighbours" => routing_field(item, "link_layer_address"),
+        "nexthops" => format!(
+            "{} · {}",
+            routing_field(item, "gateway"),
+            routing_field(item, "group_type")
+        ),
+        _ => "—".to_owned(),
+    }
+}
+
+fn routing_state_value(collection: &str, item: &serde_json::Value) -> String {
+    match collection {
+        "routes" => format!(
+            "{} · {} · metric {}",
+            routing_field(item, "route_type"),
+            routing_field(item, "protocol"),
+            routing_field(item, "metric")
+        ),
+        "tables" => "Таблица ядра".to_owned(),
+        "policy-rules" => format!(
+            "{} · table {}",
+            routing_field(item, "action"),
+            routing_field(item, "table_id")
+        ),
+        "neighbours" => format!(
+            "{} · flags {}",
+            routing_field(item, "state"),
+            routing_field(item, "flags")
+        ),
+        "nexthops" => format!(
+            "{} · group {}",
+            routing_field(item, "family"),
+            routing_field(item, "group_type")
+        ),
+        _ => "—".to_owned(),
+    }
+}
+
+#[component]
+fn RoutingPage(
+    collection: &'static str,
+    title: &'static str,
+    #[prop(optional)] family: Option<&'static str>,
+) -> impl IntoView {
+    let meta = RwSignal::new(None::<RoutingDisplayMeta>);
+    let items = RwSignal::new(Vec::<serde_json::Value>::new());
+    let total = RwSignal::new(0usize);
+    let offset = RwSignal::new(0usize);
+    let limit = RwSignal::new(20usize);
+    let loading = RwSignal::new(true);
+    let error = RwSignal::new(None::<String>);
+    let search = RwSignal::new(String::new());
+    let applied_search = RwSignal::new(String::new());
+    let selected_family = RwSignal::new(family.unwrap_or("all").to_owned());
+    let table_filter = RwSignal::new(String::new());
+    let interface_filter = RwSignal::new(String::new());
+    let gateway_filter = RwSignal::new(String::new());
+    let protocol_filter = RwSignal::new(String::new());
+    let route_type_filter = RwSignal::new(String::new());
+    let page = RwSignal::new(0usize);
+    let fixed_family = family;
+    let initial_load_started = RwSignal::new(false);
+    let load = move |refresh: bool| {
+        loading.set(true);
+        error.set(None);
+        meta.set(None);
+        items.set(Vec::new());
+        total.set(0);
+        offset.set(0);
+        let request_offset = page.get_untracked() * 20;
+        let q = query_component(&applied_search.get_untracked());
+        let family_query = fixed_family
+            .map(str::to_owned)
+            .unwrap_or_else(|| selected_family.get_untracked());
+        let family_query = if family_query == "all" {
+            String::new()
+        } else {
+            format!("&family={family_query}")
+        };
+        let table_query = optional_query("table", &table_filter.get_untracked());
+        let interface_query = optional_query("interface", &interface_filter.get_untracked());
+        let gateway_query = optional_query("gateway", &gateway_filter.get_untracked());
+        let protocol_query = optional_query("protocol", &protocol_filter.get_untracked());
+        let type_query = optional_query("route_type", &route_type_filter.get_untracked());
+        let refresh_query = if refresh { "&refresh=true" } else { "" };
+        let url = format!(
+            "/api/v1/network/routing/{collection}?offset={request_offset}&limit=20&q={q}{family_query}{table_query}{interface_query}{gateway_query}{protocol_query}{type_query}{refresh_query}"
+        );
+        spawn_local(async move {
+            match get_routing_view(&url).await {
+                Ok(value) => {
+                    let source_label = if value.source == "synthetic_demo" {
+                        "DEMO · синтетические данные".to_owned()
+                    } else {
+                        "LOCAL READ-ONLY · NETLINK_ROUTE".to_owned()
+                    };
+                    let status_summary = value
+                        .status
+                        .iter()
+                        .map(|item| {
+                            let family = item.family.as_deref().unwrap_or("all");
+                            let error = item
+                                .error
+                                .as_ref()
+                                .map(|value| format!(" · {}", value.code))
+                                .unwrap_or_default();
+                            format!("{}/{}: {:?}{}", item.subsystem, family, item.state, error)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    let mut visible_items = value.items;
+                    if let Some(family) = fixed_family {
+                        visible_items.retain(|item| {
+                            item.get("family").and_then(serde_json::Value::as_str) == Some(family)
+                        });
+                    }
+                    items.set(visible_items);
+                    total.set(value.total);
+                    offset.set(value.offset);
+                    limit.set(value.limit);
+                    meta.set(Some(RoutingDisplayMeta {
+                        source_label,
+                        state: value.state,
+                        captured_at_utc: value.captured_at_utc,
+                        snapshot_id: value.snapshot_id,
+                        status_count: value.status.len(),
+                        source: value.source,
+                        duration_ms: value.collection_duration_ms,
+                        diagnostics: value.diagnostics,
+                        status_summary,
+                    }));
+                }
+                Err(problem) => error.set(Some(problem)),
+            }
+            loading.set(false);
+        });
+    };
+    Effect::new(move |_| {
+        if !initial_load_started.get_untracked() {
+            initial_load_started.set(true);
+            load(false);
+        }
+    });
+    let page_count = move || total.get().div_ceil(20).max(1);
+    let routes_href = "/diagnostics/routes";
+    let tables_href = "/diagnostics/routing-tables";
+    let policy_href = "/diagnostics/policy-routing";
+    let arp_href = "/diagnostics/arp";
+    let ndp_href = "/diagnostics/ndp";
+    let nexthops_href = "/diagnostics/nexthops";
+    view! {
+        <div class="page-heading"><div><p class="eyebrow">"DIAGNOSTICS · NETLINK_ROUTE"</p><h1>{title}</h1></div><span class="page-status">"READ ONLY"</span></div>
+        <nav class="tabs routing-tabs" aria-label="Разделы маршрутизации">
+            <a class="tab" href=routes_href>"Routes"</a><a class="tab" href=tables_href>"Routing Tables"</a>
+            <a class="tab" href=policy_href>"Policy Routing"</a><a class="tab" href=arp_href>"ARP"</a>
+            <a class="tab" href=ndp_href>"NDP"</a><a class="tab" href=nexthops_href>"Nexthops"</a>
+        </nav>
+        <section class="panel routing-panel">
+            <div class="section-heading"><div><h2>{title}</h2><p class="muted">"Только чтение. Таблицы и записи не изменяются."</p></div>
+                <button class="button secondary" on:click=move |_| load(true)>"Обновить снимок"</button></div>
+            <div class="filters routing-filters">
+                <div class="routing-filter-field"><label for="routing-search">"Поиск"</label>
+                    <input id="routing-search" type="search" autocomplete="off" placeholder="Адрес, интерфейс, действие…" prop:value=move || search.get() on:input=move |ev| search.set(event_target_value(&ev)) />
+                </div>
+                {if fixed_family.is_none() { view! { <div class="routing-filter-field"><label for="routing-family">"Family"</label><select id="routing-family" prop:value=move || selected_family.get() on:change=move |ev| { selected_family.set(event_target_value(&ev)); page.set(0); load(false); }><option value="all">"IPv4 + IPv6"</option><option value="ipv4">"IPv4"</option><option value="ipv6">"IPv6"</option></select></div> }.into_any() } else { view! { <div class="routing-filter-field"><span class="muted">{family.unwrap_or_default()}</span></div> }.into_any() }}
+                {if collection == "routes" { view! { <>
+                    <div class="routing-filter-field"><label for="routing-table-filter">"Таблица ID"</label><input id="routing-table-filter" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="любая" prop:value=move || table_filter.get() on:input=move |ev| table_filter.set(event_target_value(&ev)) /></div>
+                    <div class="routing-filter-field"><label for="routing-interface-filter">"Интерфейс"</label><input id="routing-interface-filter" autocomplete="off" placeholder="имя" prop:value=move || interface_filter.get() on:input=move |ev| interface_filter.set(event_target_value(&ev)) /></div>
+                    <div class="routing-filter-field"><label for="routing-gateway-filter">"Gateway"</label><input id="routing-gateway-filter" autocomplete="off" placeholder="адрес" prop:value=move || gateway_filter.get() on:input=move |ev| gateway_filter.set(event_target_value(&ev)) /></div>
+                    <div class="routing-filter-field"><label for="routing-protocol-filter">"Protocol"</label><input id="routing-protocol-filter" autocomplete="off" placeholder="kernel, static…" prop:value=move || protocol_filter.get() on:input=move |ev| protocol_filter.set(event_target_value(&ev)) /></div>
+                    <div class="routing-filter-field"><label for="routing-type-filter">"Route type"</label><input id="routing-type-filter" autocomplete="off" placeholder="unicast, blackhole…" prop:value=move || route_type_filter.get() on:input=move |ev| route_type_filter.set(event_target_value(&ev)) /></div>
+                </> }.into_any() } else { ().into_any() }}
+                <button class="button secondary" on:click=move |_| { applied_search.set(search.get()); page.set(0); load(false); }>"Найти"</button>
+            </div>
+            <Show when=move || loading.get()><div class="notice info" role="status">"Получение read-only снимка…"</div></Show>
+            <Show when=move || error.get().is_some()><div class="notice error" role="alert"><strong>"Не удалось получить данные."</strong>{move || error.get().filter(|value| value.contains("[source_disabled]") || value.contains("[agent_discovery_disabled]")).map(|_| view! { <span class="capability-state unavailable">"LOCAL READ-ONLY выключен"</span> })}<span>{move || error.get().unwrap_or_default()}</span><button class="button secondary" on:click=move |_| load(false)>"Повторить"</button></div></Show>
+            <Show when=move || meta.get().is_some()>
+                <div class="routing-meta">
+                    <span class="capability-state available">{move || meta.get().map(|value| value.source_label).unwrap_or_default()}</span>
+                    <span>{move || meta.get().map(|value| format!("Состояние: {}", value.state)).unwrap_or_default()}</span>
+                    <span>{move || meta.get().map(|value| format!("Получено: {} UTC", value.captured_at_utc)).unwrap_or_default()}</span>
+                    <span>{move || format!("Записей: {}", total.get())}</span>
+                    <span>{move || format!("Страница: {} строк", limit.get())}</span>
+                    <span>{move || meta.get().map(|value| format!("snapshot {}", value.snapshot_id)).unwrap_or_default()}</span>
+                    <span>{move || meta.get().map(|value| format!("Подсистем: {}", value.status_count)).unwrap_or_default()}</span>
+                    <span>{move || meta.get().map(|value| format!("Источник: {} · {} ms", value.source, value.duration_ms)).unwrap_or_default()}</span>
+                    <span>{move || meta.get().map(|value| format!("Netlink: {} requests / {} datagrams / {} messages", value.diagnostics.requests_sent, value.diagnostics.datagrams_received, value.diagnostics.messages_received)).unwrap_or_default()}</span>
+                    <span>{move || meta.get().map(|value| format!("Domain / IPC / API: {} / {} / {}", value.diagnostics.domain_records, value.diagnostics.ipc_records, value.diagnostics.api_records)).unwrap_or_default()}</span>
+                    <p class="muted">{move || meta.get().map(|value| value.status_summary).unwrap_or_default()}</p>
+                </div>
+                <Show when=move || items.get().is_empty()>
+                    <div class="notice info" role="status">"Записей по этому запросу нет. Успешный пустой dump отображается отдельно от ошибки и отключённого источника."</div>
+                </Show>
+                <Show when=move || !items.get().is_empty()>
+                    <div class="table-scroll" tabindex="0" aria-label="Снимок маршрутизации; прокрутка внутри таблицы">
+                        <table class="routing-table"><thead><tr><th>"Family"</th><th>"Объект"</th><th>"Таблица / интерфейс"</th><th>"Gateway / действие"</th><th>"Тип / состояние"</th><th>"Детали"</th></tr></thead>
+                            <tbody><For
+                                each=move || items.get()
+                                key=|item| item.get("order").and_then(serde_json::Value::as_u64).map(|order| format!("order-{order}")).unwrap_or_else(|| item.to_string())
+                                children=move |item| {
+                                    let family = routing_field(&item, "family");
+                                    let main = routing_main_value(collection, &item);
+                                    let related = routing_related_value(collection, &item);
+                                    let interface_link = collection == "routes" && item.get("output_interface").and_then(serde_json::Value::as_u64).is_some();
+                                    let detail = routing_detail_value(collection, &item);
+                                    let row_state = routing_state_value(collection, &item);
+                                    let json = item.to_string();
+                                    view! { <tr><td>{family}</td><th scope="row">{main}</th><td>{if interface_link { view! { <a href="/status/interfaces">{related}</a> }.into_any() } else { view! { <span>{related}</span> }.into_any() }}</td><td>{detail}</td><td>{row_state}</td><td><details><summary>Поля</summary><pre>{json}</pre></details></td></tr> }
+                                }
+                            /></tbody>
+                        </table>
+                    </div>
+                </Show>
+                <div class="routing-pagination">
+                    <span>{move || format!("{}–{} из {}", offset.get() + usize::from(!items.get().is_empty()), offset.get() + items.get().len(), total.get())}</span>
+                    <div>
+                        <button class="button small secondary" disabled=move || page.get() == 0 on:click=move |_| { page.update(|value| *value = value.saturating_sub(1)); load(false);}>{"Назад"}</button>
+                        <span>{move || format!("Страница {} / {}", page.get() + 1, page_count())}</span>
+                        <button class="button small secondary" disabled=move || page.get() + 1 >= page_count() on:click=move |_| { page.update(|value| *value += 1); load(false);}>{"Далее"}</button>
+                    </div>
+                </div>
+            </Show>
+        </section>
+    }
+}
+
+fn optional_query(key: &str, value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        String::new()
+    } else {
+        format!("&{key}={}", query_component(value))
+    }
 }
 
 #[component]
@@ -826,7 +1208,7 @@ fn Dashboard(catalog: RwSignal<Option<NavigationCatalog>>) -> impl IntoView {
                     let modules: Vec<_> = value.capabilities.into_iter().filter(|c| c.module.is_some()).collect();
                     modules.into_iter().map(|capability| {
                         let available = capability.state == CapabilityState::Implemented;
-                        let state_label = if available { "ИНТЕРФЕЙС ГОТОВ" } else { "NOT IMPLEMENTED" };
+                        let state_label = if available { "РЕАЛИЗОВАНО" } else { "NOT IMPLEMENTED" };
                         let state_class = if available { "capability-state available" } else { "capability-state unavailable" };
                         view! { <article class="capability-row"><div><strong>{capability.label}</strong><p class="muted">{capability.note}</p></div><span class=state_class>{state_label}</span></article> }
                     }).collect_view()

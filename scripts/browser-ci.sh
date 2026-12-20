@@ -21,6 +21,8 @@ chmod 700 "$TEMP_DIR"
 normal_pid=
 demo_pid=
 tls_pid=
+routing_pid=
+agent_pid=
 TEST_PASSWORD="TASK002-browser-$$-password"
 cleanup() {
     if [ -n "$normal_pid" ]; then
@@ -34,6 +36,14 @@ cleanup() {
     if [ -n "$tls_pid" ]; then
         kill "$tls_pid" 2>/dev/null || true
         wait "$tls_pid" 2>/dev/null || true
+    fi
+    if [ -n "$routing_pid" ]; then
+        kill "$routing_pid" 2>/dev/null || true
+        wait "$routing_pid" 2>/dev/null || true
+    fi
+    if [ -n "$agent_pid" ]; then
+        kill "$agent_pid" 2>/dev/null || true
+        wait "$agent_pid" 2>/dev/null || true
     fi
     rm -rf "$TEMP_DIR"
 }
@@ -121,6 +131,45 @@ if [ -z "$auto_tls_url" ]; then
     exit 1
 fi
 
+target/release/lsg-agent --listen "$TEMP_DIR/agent.sock" --readonly-routing-discovery >"$TEMP_DIR/agent.log" 2>&1 &
+agent_pid=$!
+attempt=0
+while [ ! -S "$TEMP_DIR/agent.sock" ] && [ "$attempt" -lt 50 ]; do
+    kill -0 "$agent_pid" 2>/dev/null || { cat "$TEMP_DIR/agent.log" >&2; exit 1; }
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+if [ ! -S "$TEMP_DIR/agent.sock" ]; then
+    echo "Routing read-only agent did not create its private socket." >&2
+    exit 1
+fi
+ROUTING_DATABASE_URL="sqlite://$TEMP_DIR/routing.sqlite3"
+if ! printf '%s\n' "$TEST_PASSWORD" | env LSG_DATABASE_URL="$ROUTING_DATABASE_URL" target/release/lsgctl admin init taskowner --password-stdin >"$TEMP_DIR/routing-bootstrap.log" 2>&1; then
+    cat "$TEMP_DIR/routing-bootstrap.log" >&2
+    exit 1
+fi
+env -u LSG_DEMO LSG_DEV_PORT=0 LSG_WEB_DIR="$ROOT/crates/lsg-web/dist" \
+    LSG_DATABASE_URL="$ROUTING_DATABASE_URL" \
+    LSG_LOCAL_ROUTING_DISCOVERY=1 LSG_IPC_SOCKET="$TEMP_DIR/agent.sock" \
+    target/release/lsg-api >"$TEMP_DIR/routing.log" 2>&1 &
+routing_pid=$!
+attempt=0
+auto_routing_url=
+while [ "$attempt" -lt 50 ]; do
+    auto_routing_url=$(sed -n 's/^LSG_URL=//p' "$TEMP_DIR/routing.log" | head -n 1)
+    if [ -n "$auto_routing_url" ] && curl --noproxy '*' --fail --silent --show-error --max-time 2 "$auto_routing_url/healthz" >/dev/null; then
+        break
+    fi
+    kill -0 "$routing_pid" 2>/dev/null || { cat "$TEMP_DIR/routing.log" >&2; exit 1; }
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+if [ -z "$auto_routing_url" ]; then
+    echo "Local read-only routing server did not become ready." >&2
+    cat "$TEMP_DIR/routing.log" >&2
+    exit 1
+fi
+
 env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
-    CI=true LSG_URL_NORMAL="$auto_normal_url" LSG_URL_DEMO="$auto_demo_url" LSG_URL_TLS="$auto_tls_url" \
+    CI=true LSG_URL_NORMAL="$auto_normal_url" LSG_URL_DEMO="$auto_demo_url" LSG_URL_TLS="$auto_tls_url" LSG_URL_ROUTING="$auto_routing_url" \
     npm --prefix browser-tests test

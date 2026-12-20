@@ -102,3 +102,15 @@ Apply разрешён только после `Validate`, durable `Snapshot`, �
 Новый адаптер читает полный datagram непосредственно через `netlink-sys`, сохраняет raw capture в ограниченной памяти до typed decode, проверяет отправителя/sequence/флаги/errors/DONE и отказывает на любом повреждении. Для typed projection повторно используются `netlink-packet-core 0.9.0` и `netlink-packet-route 0.34.0`. Публичные DTO и операции IPC остаются typed; IPC protocol version увеличена до 3 из-за diagnostics и orphan records.
 
 Текущая runtime-сверка доказала десять последовательных полных read-only циклов на локальной среде и совпадение набора ifindex с sysfs. Это подтверждает данный стенд, не всякую версию ядра, namespace/sysfs mount или будущий dump под изменяющейся конфигурацией. Multi-subsystem атомарность, multicast drift detection, apply, watchdog rollback и management access остаются не реализованными.
+
+## ADR-015 · Read-only routing и neighbour discovery TASK-003.2
+
+**Статус:** принято для локального непривилегированного прототипа. Дата: 2026-12-20.
+
+Routing, RPDB, ARP/NDP и nexthops добавляются в общий raw-first reader и типизированный IPC без отдельного receive stack. Agent выполняет только allowlist `RTM_GETLINK`, `RTM_GETADDR`, `RTM_GETROUTE`, `RTM_GETRULE`, `RTM_GETNEIGH`, `RTM_GETNEXTHOP`. Запросы используют `NLM_F_REQUEST | NLM_F_DUMP`, выполняются последовательно и завершаются до следующего. Источник в API по умолчанию отключён; авторизованные запросы проверяют `diagnostics.view` на сервере.
+
+Original datagram захватывается агентом до typed decode в ограниченный in-memory store. Projection сохраняет неизвестные значения и ссылки как opaque/unresolved; raw bytes не передаются IPC/API и не воспроизводятся в ядре. `netlink-packet-route 0.34.0` не содержит typed `RTM_NEWNEXTHOP`, поэтому только для этого семейства используется ограниченный parser `nhmsg`/NHA поверх общего socket/framing слоя. Неподдерживаемое расширение обозначается явно, а не маскируется пустой коллекцией.
+
+Routing tables, routes, RPDB, neighbours и nexthops поступают отдельными последовательными dump и не образуют атомарную транзакцию. Links перечитываются до и после; связи разрешаются по ifindex в текущем namespace, а изменившийся набор маркирует snapshot `stale`. Missing references остаются в DTO. Идентификатор протокола, имя интерфейса и наличие записи сами по себе не определяют владельца маршрута или фактический путь пакета.
+
+Сбор ограничен по времени, размеру, частоте и числу одновременных запросов. Нет сетевых write operations, активных ARP/NDP probes, CLI fallback, произвольного Netlink proxy, multicast listeners, Apply, rollback или ownership transfer. Runtime gate требует десять последовательных локальных циклов и независимую read-only сверку; unit tests её не заменяют.

@@ -1,6 +1,6 @@
 # Linux Security Gateway
 
-Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и только `RTM_GETLINK`/`RTM_GETADDR` в текущем network namespace. Изменяющих сетевых операций нет.
+Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и allowlist dump запросов `NETLINK_ROUTE` в текущем network namespace. Изменяющих сетевых операций нет.
 
 ## Запуск
 
@@ -38,14 +38,16 @@ LSG_DEMO=1 ./scripts/run-local.sh
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.local/state}/lsg"
 install -d -m 700 "$RUNTIME_DIR"
 cargo +1.95.0 run --locked -p lsg-agent -- \
-  --listen "$RUNTIME_DIR/agent.sock" --readonly-interface-discovery
+  --listen "$RUNTIME_DIR/agent.sock" \
+  --readonly-interface-discovery --readonly-routing-discovery
 ```
 
 Во втором терминале включите источник в API:
 
 ```sh
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-$HOME/.local/state}/lsg"
-LSG_LOCAL_DISCOVERY=1 LSG_IPC_SOCKET="$RUNTIME_DIR/agent.sock" \
+LSG_LOCAL_DISCOVERY=1 LSG_LOCAL_ROUTING_DISCOVERY=1 \
+LSG_IPC_SOCKET="$RUNTIME_DIR/agent.sock" \
   ./scripts/run-local.sh
 ```
 
@@ -90,6 +92,8 @@ cargo +1.95.0 tree --locked -d
 
 Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 
+Routing/Policy/Neighbour discovery работает по тому же локальному пути. Для десяти циклов read-only сверки Routes, RPDB, ARP/NDP и nexthops после полного CI используйте `scripts/test-local-routing.sh`. Harness отказывает под root или при `CAP_NET_ADMIN`, запускает агент/API на loopback/UDS, использует существующий `ip -j` только как независимый локальный oracle и выводит агрегированные количества без адресов, MAC, имён и топологии. Временные данные и процессы удаляются при выходе. Не запускать на production/proxy.
+
 ## Защита доступа
 
 `lsgctl admin init` создаёт первого администратора локально; стандартных паролей нет. Пароли хешируются Argon2id. Сессии серверные, до 8 часов с idle timeout 30 минут; cookie имеет `HttpOnly` и `SameSite=Strict`, а при HTTPS — `Secure`. Изменяющие запросы защищены CSRF-токеном, Host и Origin. API проверяет granular permissions на сервере и закрывает неизвестные права по умолчанию.
@@ -109,6 +113,8 @@ cargo +1.95.0 tree --locked -d
 | `GET /api/v1/audit`, `/api/v1/auth-logs` | сессия + permission | Read-only журналы |
 | `GET /api/v1/capabilities`, `/api/v1/firewall/rules` | сессия + permission | Каталог функций и выключенный/синтетический источник правил |
 | `GET /api/v1/network/interfaces`, `/interfaces/{ifindex}`, `/addresses`, `/statistics` | сессия + `network.interfaces.view` | Read-only `NETLINK_ROUTE`; выключен по умолчанию, без WAN/LAN auto-assignment |
+| `GET /api/v1/network/routing/routes`, `/tables`, `/policy-rules`, `/neighbours`, `/nexthops` | сессия + `diagnostics.view` | Read-only IPv4/IPv6 routes, RPDB, ARP/NDP, nexthop; выключен по умолчанию; `offset`, `limit`, `q`, `family`, для routes также `table`, `interface`, `gateway`, `protocol`, `route_type`; `refresh=true` ограничен по частоте |
+| `GET /api/v1/network/routing/routes/{order}` | сессия + `diagnostics.view` | Typed детали route по порядку внутри снимка |
 | неизвестный `/api/v1/*` | — | JSON 404 |
 
 Подробности сессий изложены в [AUTHENTICATION_FLOW.md](AUTHENTICATION_FLOW.md); формат локального IPC — в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).
@@ -142,3 +148,6 @@ cargo +1.95.0 tree --locked -d
 - [Root cause TASK-003.1.1](ROOT_CAUSE_ANALYSIS.md)
 - [Тестовый отчёт lossless reader](NETLINK_LOSSLESS_TEST_REPORT.md)
 - [Отчёт TASK-003.1.1](TASK-003.1.1_IMPLEMENTATION_REPORT.md)
+- [Read-only routing discovery](ROUTING_DISCOVERY.md)
+- [ADR-015 TASK-003.2](ARCHITECTURE_DECISION_RECORDS.md#adr-015--read-only-routing-и-neighbour-discovery-task-0032)
+- [Отчёт TASK-003.2](TASK-003.2_IMPLEMENTATION_REPORT.md)

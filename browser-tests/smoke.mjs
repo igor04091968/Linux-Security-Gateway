@@ -7,12 +7,14 @@ import { chromium } from 'playwright';
 const normalBase = process.env.LSG_URL_NORMAL;
 const demoBase = process.env.LSG_URL_DEMO;
 const tlsBase = process.env.LSG_URL_TLS;
+const routingBase = process.env.LSG_URL_ROUTING;
 const testUsername = process.env.LSG_BROWSER_TEST_USERNAME;
 const testPassword = process.env.LSG_BROWSER_TEST_PASSWORD;
 let activePassword = testPassword;
 assert.ok(normalBase, 'LSG_URL_NORMAL должен указывать на локальный обычный режим');
 assert.ok(demoBase, 'LSG_URL_DEMO должен указывать на локальный demo-режим');
 assert.ok(tlsBase, 'LSG_URL_TLS должен указывать на локальный HTTPS режим');
+assert.ok(routingBase, 'LSG_URL_ROUTING должен указывать на локальный READ-ONLY runtime');
 assert.ok(testUsername, 'Нужна синтетическая учётная запись браузерного теста');
 assert.ok(testPassword, 'Нужен синтетический пароль браузерного теста');
 for (const value of [normalBase, demoBase]) {
@@ -22,6 +24,8 @@ for (const value of [normalBase, demoBase]) {
 }
 assert.equal(new URL(tlsBase).protocol, 'https:');
 assert.equal(new URL(tlsBase).hostname, '127.0.0.1');
+assert.equal(new URL(routingBase).protocol, 'http:');
+assert.equal(new URL(routingBase).hostname, '127.0.0.1');
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const evidence = path.join(root, 'docs', 'evidence');
@@ -67,6 +71,12 @@ async function noHorizontalOverflow(page, label) {
   const widths = await page.evaluate(() => ({
     client: document.documentElement.clientWidth,
     document: document.documentElement.scrollWidth,
+    offenders: [...document.querySelectorAll('body *')].flatMap(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.right > document.documentElement.clientWidth + 1 || rect.left < -1
+        ? [{ tag: element.tagName, id: element.id, className: String(element.className).slice(0, 100), text: element.textContent?.trim().slice(0, 80), parent: String(element.parentElement?.className).slice(0, 80), left: Math.round(rect.left), right: Math.round(rect.right) }]
+        : [];
+    }).slice(0, 8),
   }));
   assert.ok(widths.document <= widths.client, `${label}: горизонтальная прокрутка страницы ${JSON.stringify(widths)}`);
 }
@@ -209,6 +219,12 @@ try {
   const disabledInterfaces = await page.request.get(`${normalBase}/api/v1/network/interfaces`);
   assert.equal(disabledInterfaces.status(), 503);
   assert.equal((await disabledInterfaces.json()).code, 'source_disabled');
+  const disabledRoutes = await page.request.get(`${normalBase}/api/v1/network/routing/routes`);
+  assert.equal(disabledRoutes.status(), 503);
+  assert.equal((await disabledRoutes.json()).state, 'disabled');
+  await page.goto(`${normalBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('alert').getByText(/Чтение маршрутизации отключено/).waitFor();
+  assert.equal(await page.locator('.demo-badge').count(), 0, 'ошибка live source не переключает обычный режим в demo');
   await page.getByText('LOCAL READ-ONLY выключен', { exact: false }).waitFor();
   const normalHealth = await page.request.get(`${normalBase}/healthz`);
   assert.equal(normalHealth.status(), 200);
@@ -375,7 +391,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
-  await page.getByText('LSG 0.3.1', { exact: false }).waitFor();
+  await page.getByText('LSG 0.3.2', { exact: false }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');
@@ -428,6 +444,61 @@ try {
   assert.match(unknown.headers()['content-type'], /application\/json/);
   assert.equal((await unknown.json()).code, 'api_route_not_found');
 
+  const demoRoutingContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const demoRoutingPage = await demoRoutingContext.newPage();
+  let demoRoutingRequests = 0;
+  let demoRoutingResponses = 0;
+  demoRoutingPage.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/v1/network/routing/')) demoRoutingRequests++;
+  });
+  demoRoutingPage.on('response', response => {
+    if (new URL(response.url()).pathname.startsWith('/api/v1/network/routing/')) demoRoutingResponses++;
+  });
+  demoRoutingPage.on('pageerror', error => console.log(`BROWSER_DEMO_PAGE_ERROR=${error.name}`));
+  await ensureLogin(demoRoutingPage, demoBase, testUsername, testPassword);
+  await demoRoutingPage.goto(`${demoBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
+  await demoRoutingPage.waitForFunction(
+    () => document.querySelector('.routing-meta') || document.querySelector('.routing-panel [role="alert"]'),
+    undefined,
+    { timeout: 5000 },
+  ).catch(() => {});
+  assert.ok(
+    await demoRoutingPage.locator('.routing-meta').count(),
+    `DEMO routing UI failed; requests=${demoRoutingRequests}, responses=${demoRoutingResponses}, alert=${await demoRoutingPage.locator('.routing-panel [role="alert"]').count()}`,
+  );
+  assert.ok((await demoRoutingPage.locator('.routing-meta').innerText()).includes('DEMO'));
+  await demoRoutingContext.close();
+
+  // Authenticated browser smoke reaches a real, unprivileged NETLINK_ROUTE
+  // snapshot. Values stay in the local page and are never screenshotted/logged.
+  const liveRoutingContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const liveRoutingPage = await liveRoutingContext.newPage();
+  const liveRoutingErrors = [];
+  liveRoutingPage.on('pageerror', error => liveRoutingErrors.push(error.message));
+  await ensureLogin(liveRoutingPage, routingBase, testUsername, testPassword);
+  const liveRoutes = await liveRoutingPage.request.get(`${routingBase}/api/v1/network/routing/routes`, { timeout: 10000 });
+  assert.equal(liveRoutes.status(), 200);
+  const liveBody = await liveRoutes.json();
+  assert.equal(liveBody.source, 'netlink_route');
+  assert.ok(['complete', 'partial', 'unsupported'].includes(liveBody.state));
+  assert.ok(liveBody.diagnostics.requests_sent >= 1);
+  await liveRoutingPage.goto(`${routingBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
+  await liveRoutingPage.getByRole('heading', { level: 1, name: 'Routes' }).waitFor();
+  await liveRoutingPage.locator('.routing-meta').waitFor();
+  assert.ok(
+    (await liveRoutingPage.locator('.routing-meta').innerText()).includes('LOCAL READ-ONLY · NETLINK_ROUTE'),
+    `Страница должна показывать LOCAL READ-ONLY snapshot. Текст: ${(await liveRoutingPage.locator('.routing-panel').innerText()).slice(0, 600)}`,
+  );
+  await liveRoutingPage.getByText(/Netlink: \d+ requests \/ \d+ datagrams \/ \d+ messages/).waitFor();
+  await noHorizontalOverflow(liveRoutingPage, 'live routing 1440x900');
+  assert.deepEqual(liveRoutingErrors, []);
+  const liveExternal = [];
+  liveRoutingContext.on('request', request => {
+    if (new URL(request.url()).origin !== new URL(routingBase).origin) liveExternal.push(request.url());
+  });
+  assert.deepEqual(liveExternal, []);
+  await liveRoutingContext.close();
+
   // Demo-режим: цепочки, фильтр до пагинации, порядок и opaque object.
   await page.setViewportSize({ width: 1440, height: 900 });
   await ensureLogin(page, demoBase, testUsername, testPassword);
@@ -440,6 +511,57 @@ try {
   assert.equal(demo.mode, 'demo');
   assert.equal(demo.rules.length, 14);
   assert.deepEqual(demo.chains.map(chain => demo.rules.filter(rule => rule.chain_key === chain.key).length), [8, 6]);
+
+  // Synthetic routing snapshots exercise API filters, family/table selection,
+  // pagination, ECMP, opaque values and direct-link browser navigation.
+  const routingApi = await page.request.get(`${demoBase}/api/v1/network/routing/routes?family=ipv4&table=256&limit=1`);
+  assert.equal(routingApi.status(), 200);
+  const routingPage = await routingApi.json();
+  assert.equal(routingPage.source, 'synthetic_demo');
+  assert.equal(routingPage.total, 1);
+  assert.equal(routingPage.items[0].table_id, 256);
+  await page.goto(`${demoBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'Routes' }).waitFor();
+  await page.locator('.demo-badge').waitFor();
+  await page.getByText('DEMO · синтетические данные', { exact: true }).waitFor();
+  await page.getByText('ECMP · 2 paths', { exact: true }).waitFor();
+  await page.getByText('256 · —', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'demo0', exact: true }).first().getAttribute('href'), '/status/interfaces');
+  await take(page, 'task0032-routes-demo-1440x900.png');
+  await noHorizontalOverflow(page, 'routing Routes 1440x900');
+  await page.locator('.routing-table details summary').nth(1).click();
+  await page.getByText(/0800701701020304/).waitFor();
+  await take(page, 'task0032-route-details-demo-1440x900.png');
+  await page.goto(`${demoBase}/diagnostics/policy-routing`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'Policy Routing' }).waitFor();
+  await page.getByText('Priority 100', { exact: true }).first().waitFor();
+  await page.goto(`${demoBase}/diagnostics/arp`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'ARP Table' }).waitFor();
+  await page.getByText('STALE · flags 0', { exact: true }).waitFor();
+  await page.goto(`${demoBase}/diagnostics/ndp`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'NDP Table' }).waitFor();
+  await page.getByText('REACHABLE · flags 0', { exact: true }).waitFor();
+  await page.goto(`${demoBase}/diagnostics/nexthops`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'Nexthops' }).waitFor();
+  await page.getByText('Nexthop 42', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${demoBase}/diagnostics/routes`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('ECMP · 2 paths', { exact: true }).waitFor();
+  await take(page, 'task0032-routes-demo-390x844.png');
+  await noHorizontalOverflow(page, 'routing Routes 390x844');
+  await page.locator('#routing-table-filter').fill('256');
+  await page.getByRole('button', { name: 'Найти' }).click();
+  await page.getByText('1–1 из 1', { exact: true }).waitFor();
+  await page.locator('#routing-gateway-filter').fill('198.51.100.1');
+  await page.locator('#routing-table-filter').fill('');
+  await page.getByRole('button', { name: 'Найти' }).click();
+  await page.getByText('1–1 из 1', { exact: true }).waitFor();
+  await page.locator('#routing-gateway-filter').fill('');
+  await page.locator('#routing-search').fill('2001:db8');
+  await page.getByRole('button', { name: 'Найти' }).click();
+  await page.getByText('::/0', { exact: true }).waitFor();
+  assert.equal(await page.getByText('198.51.100.0/24', { exact: true }).count(), 0);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.goto(`${demoBase}/firewall/rules`, { waitUntil: 'domcontentloaded' });
   const chainSelect = page.locator('#chain-select');
@@ -612,6 +734,6 @@ try {
   console.log(`RULES_API_TOTAL=${demo.rules.length}; INPUT=${demo.chains.map(chain => demo.rules.filter(rule => rule.chain_key === chain.key).length).join(',')}`);
   console.log(`SCREENSHOTS=${evidence}`);
 } finally {
-  await tlsContext.close();
-  await browser.close();
+  await tlsContext.close().catch(() => {});
+  await browser.close().catch(() => {});
 }
