@@ -7,7 +7,7 @@
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate workflow|PASS in CI harness|
 |TASK-003.2 local kernel runtime|Previously accepted ten-cycle unprivileged read-only route discovery and independent oracle, documented in task report and Memora #9731|PASS for that bounded historical gate only|
-|Current-kernel nftables and conntrack runtime|No release-program runtime collection/oracle evidence in this increment|NOT TESTED|
+|Current-kernel nftables and conntrack runtime|Playwright CI made one local unprivileged live API read for each subsystem and accepted its typed source/status; it did not persist addresses, MACs, or record bodies|SMOKE ONLY; exact counts, repeatability, and independent native oracle NOT TESTED|
 |Other kernel versions, distributions, architectures|No compatibility runs|NOT TESTED|
 |DEB install, upgrade, downgrade, remove, rollback|Not executed|NOT TESTED|
 |Production deployment or privileged acceptance|Not executed|NOT TESTED; separate owner gate|

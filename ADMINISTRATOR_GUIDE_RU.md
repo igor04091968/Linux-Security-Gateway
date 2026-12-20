@@ -14,13 +14,13 @@
 
 ## Статус реализации
 
-Интерфейсы, маршруты, RPDB, neighbours и nexthops имеют локальный read-only scope. Native nftables и conntrack inventory остаются PARTIAL; некоторые ядра откажут непривилегированному пользователю. Базовая system resource telemetry читает ограниченный `/proc` snapshot. Link/routing/firewall/conntrack periodic collectors, drift detection, configuration editor и Apply/rollback UI не реализованы.
+Интерфейсы, маршруты, RPDB, neighbours и nexthops имеют локальный read-only scope. Native nftables и conntrack inventory остаются PARTIAL; некоторые ядра откажут непривилегированному пользователю. System resource telemetry читает ограниченные `/proc` counters каждые 5 секунд; CPU utilization появляется после двух валидных samples. Metrics доступны через session-protected endpoint; stale snapshots помечаются явно. Link/routing/firewall/conntrack monitoring collectors, drift detection и Apply/rollback UI не реализованы.
 
 Не трактуйте ARP/NDP STALE entry как признак доступности узла. Не трактуйте наличие маршрута как доказательство фактического пути пакета. Значения `null`, PARTIAL, DISABLED, PermissionDenied и NOT IMPLEMENTED являются частью результата.
 
 ## Изменение системы
 
-В версии 0.3.5 есть ограниченная страница `System → Configuration Candidates` для drafts schema version 1, offline-проверки и просмотра object diff. Форма принимает строгий JSON; сервер проверяет типы объектов, права роли, размер и базовую ревизию. Running configuration остаётся `not_adopted`. Ownership transfer и операция Apply отсутствуют. `schema_validated` подтверждает только статические проверки модели и не является подтверждением готовности к применению. Просмотренные snapshots не дают LSG права владения объектами.
+В версии 0.3.6 есть ограниченная страница `System → Configuration Candidates` для drafts schema version 1, offline-проверки и просмотра object diff. Форма принимает строгий JSON; сервер проверяет типы объектов, права роли, размер и базовую ревизию. Running configuration остаётся `not_adopted`. Ownership transfer и операция Apply отсутствуют. `schema_validated` подтверждает только статические проверки модели и не является подтверждением готовности к применению. Просмотренные snapshots не дают LSG права владения объектами.
 
 ## Журналы и данные
 

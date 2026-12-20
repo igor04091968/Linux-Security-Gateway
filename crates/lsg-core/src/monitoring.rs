@@ -41,9 +41,18 @@ pub struct CollectorHealth {
 #[serde(deny_unknown_fields)]
 pub struct MonitoringSnapshot {
     pub captured_at_unix_ms: u64,
+    /// Configured sampling interval; this does not imply every collector is active.
+    pub sample_interval_ms: u64,
+    /// True when the most recent sample is older than the documented stale threshold.
+    pub stale: bool,
     pub source: String,
     pub state: MonitoringState,
     pub resources: SystemResources,
+    /// Busy CPU as thousandths of one percent (100_000 = 100%). Absent until
+    /// two valid monotonically increasing samples are available.
+    pub cpu_utilization_millipercent: Option<u32>,
+    /// Used memory as thousandths of one percent (100_000 = 100%).
+    pub memory_utilization_millipercent: Option<u32>,
     pub collectors: Vec<CollectorHealth>,
     pub warnings: Vec<String>,
 }

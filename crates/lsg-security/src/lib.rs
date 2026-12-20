@@ -23,6 +23,8 @@ pub const SESSION_IDLE_TTL_SECS: i64 = 30 * 60;
 pub const LOGIN_WINDOW_SECS: i64 = 10 * 60;
 pub const LOGIN_ATTEMPT_LIMIT: i64 = 5;
 pub const LOGIN_SOURCE_ATTEMPT_LIMIT: i64 = 60;
+const CONFIG_MAX_CANDIDATES: i64 = 100;
+const CONFIG_MAX_CANDIDATE_STORAGE_BYTES: i64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -290,6 +292,8 @@ pub enum SecurityError {
     StaleConfigurationRevision,
     #[error("configuration candidate exceeds the storage limit")]
     ConfigurationTooLarge,
+    #[error("configuration candidate store is full")]
+    ConfigurationStoreFull,
     #[error("stored configuration candidate is corrupt")]
     CorruptConfiguration,
 }
@@ -425,6 +429,14 @@ impl SecurityStore {
         .await?;
         if actual_base != expected_base_revision {
             return Err(SecurityError::StaleConfigurationRevision);
+        }
+        let (candidate_count, stored_bytes): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(SUM(length(model_json)), 0) FROM configuration_candidates",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !candidate_store_has_capacity(candidate_count, stored_bytes, json.len()) {
+            return Err(SecurityError::ConfigurationStoreFull);
         }
         sqlx::query("INSERT INTO configuration_candidates(candidate_id,base_revision,model_json,model_digest,object_count,actor_user_id) VALUES(?,?,?,?,?,?)")
             .bind(&candidate_id)
@@ -1037,6 +1049,20 @@ fn database_filename(url: &str) -> Option<&str> {
     (!file.is_empty() && file != ":memory:").then_some(file)
 }
 
+fn candidate_store_has_capacity(
+    candidate_count: i64,
+    stored_bytes: i64,
+    incoming_bytes: usize,
+) -> bool {
+    let Ok(incoming_bytes) = i64::try_from(incoming_bytes) else {
+        return false;
+    };
+    candidate_count < CONFIG_MAX_CANDIDATES
+        && stored_bytes
+            .checked_add(incoming_bytes)
+            .is_some_and(|total| total <= CONFIG_MAX_CANDIDATE_STORAGE_BYTES)
+}
+
 #[derive(Debug)]
 pub enum LoginError {
     RateLimited,
@@ -1274,6 +1300,59 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn candidate_store_capacity_is_bounded_by_count_and_total_bytes() {
+        assert!(candidate_store_has_capacity(
+            99,
+            63 * 1024 * 1024,
+            1024 * 1024
+        ));
+        assert!(!candidate_store_has_capacity(100, 0, 1));
+        assert!(!candidate_store_has_capacity(0, 64 * 1024 * 1024, 1));
+        assert!(!candidate_store_has_capacity(0, i64::MAX, 1));
+        assert!(!candidate_store_has_capacity(0, 0, usize::MAX));
+    }
+
+    #[tokio::test]
+    async fn full_candidate_store_rejects_new_drafts_without_partial_audit() {
+        let store = store().await;
+        let principal = Principal {
+            user_id: "test-user".into(),
+            username: "operator".into(),
+            role: Role::SuperAdmin,
+        };
+        let model = ConfigDocument::default();
+        for index in 0..CONFIG_MAX_CANDIDATES {
+            store
+                .create_configuration_candidate(
+                    &model,
+                    None,
+                    &principal,
+                    &format!("request-{index}"),
+                    "local-test",
+                )
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            store
+                .create_configuration_candidate(&model, None, &principal, "overflow", "local-test")
+                .await,
+            Err(SecurityError::ConfigurationStoreFull)
+        ));
+        assert_eq!(
+            store.configuration_candidates(100, 0).await.unwrap().len(),
+            100
+        );
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_events WHERE operation='configuration.candidate.create'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(audit_count, 100);
     }
 
     #[tokio::test]

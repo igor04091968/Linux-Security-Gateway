@@ -1,6 +1,8 @@
 use std::{
     fs::File,
     io::{self, Read},
+    sync::{Arc, RwLock},
+    time::Duration,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -9,6 +11,168 @@ use lsg_core::{
 };
 
 const PROC_FILE_LIMIT: u64 = 64 * 1024;
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
+const STALE_AFTER: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Default)]
+pub(crate) struct Sampler {
+    latest: Arc<RwLock<Option<(std::time::Instant, MonitoringSnapshot)>>>,
+}
+
+impl Sampler {
+    pub(crate) fn start(synthetic: bool) -> Self {
+        let sampler = Self::default();
+        let mut previous = None;
+        let initial = take_sample(synthetic, &mut previous);
+        sampler.publish(initial);
+
+        let worker = sampler.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                worker.publish(take_sample(synthetic, &mut previous));
+            }
+        });
+        sampler
+    }
+
+    fn publish(&self, snapshot: MonitoringSnapshot) {
+        let mut latest = self
+            .latest
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *latest = Some((std::time::Instant::now(), snapshot));
+    }
+
+    pub(crate) fn snapshot(&self, synthetic: bool) -> MonitoringSnapshot {
+        let latest = self
+            .latest
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((captured, mut snapshot)) = latest.as_ref().cloned() else {
+            return if synthetic { demo() } else { collect() };
+        };
+        snapshot.stale = is_stale(captured.elapsed());
+        snapshot
+    }
+}
+
+fn is_stale(age: Duration) -> bool {
+    age > STALE_AFTER
+}
+
+fn take_sample(synthetic: bool, previous: &mut Option<(u64, u64)>) -> MonitoringSnapshot {
+    let mut snapshot = if synthetic { demo() } else { collect() };
+    let current = snapshot
+        .resources
+        .cpu_total_ticks
+        .zip(snapshot.resources.cpu_idle_ticks);
+    let cpu = current
+        .zip(*previous)
+        .and_then(|(current, previous)| cpu_utilization(current, previous));
+    if let Some(current) = current {
+        *previous = Some(current);
+    }
+    let memory = snapshot
+        .resources
+        .memory_total_bytes
+        .zip(snapshot.resources.memory_available_bytes)
+        .and_then(|(total, available)| memory_utilization(total, available));
+    snapshot.cpu_utilization_millipercent = cpu;
+    snapshot.memory_utilization_millipercent = memory;
+    snapshot
+}
+
+fn cpu_utilization(current: (u64, u64), previous: (u64, u64)) -> Option<u32> {
+    let total_delta = current.0.checked_sub(previous.0)?;
+    let idle_delta = current.1.checked_sub(previous.1)?;
+    if total_delta == 0 || idle_delta > total_delta {
+        return None;
+    }
+    let busy = total_delta - idle_delta;
+    u32::try_from(u128::from(busy) * 100_000 / u128::from(total_delta)).ok()
+}
+
+fn memory_utilization(total: u64, available: u64) -> Option<u32> {
+    if total == 0 || available > total {
+        return None;
+    }
+    let used = total - available;
+    u32::try_from(u128::from(used) * 100_000 / u128::from(total)).ok()
+}
+
+pub(crate) fn prometheus(snapshot: &MonitoringSnapshot) -> String {
+    let mut output = String::with_capacity(1024);
+    output.push_str("# HELP lsg_monitoring_snapshot_stale Whether the latest monitoring sample is stale.\n# TYPE lsg_monitoring_snapshot_stale gauge\n");
+    output.push_str(if snapshot.stale {
+        "lsg_monitoring_snapshot_stale 1\n"
+    } else {
+        "lsg_monitoring_snapshot_stale 0\n"
+    });
+    push_metric(
+        &mut output,
+        "lsg_system_cpu_utilization_ratio",
+        snapshot
+            .cpu_utilization_millipercent
+            .map(|value| f64::from(value) / 100_000.0),
+    );
+    push_metric(
+        &mut output,
+        "lsg_system_memory_total_bytes",
+        snapshot
+            .resources
+            .memory_total_bytes
+            .map(|value| value as f64),
+    );
+    push_metric(
+        &mut output,
+        "lsg_system_memory_available_bytes",
+        snapshot
+            .resources
+            .memory_available_bytes
+            .map(|value| value as f64),
+    );
+    push_metric(
+        &mut output,
+        "lsg_system_memory_utilization_ratio",
+        snapshot
+            .memory_utilization_millipercent
+            .map(|value| f64::from(value) / 100_000.0),
+    );
+    push_metric(
+        &mut output,
+        "lsg_system_uptime_seconds",
+        snapshot
+            .resources
+            .uptime_milliseconds
+            .map(|value| value as f64 / 1000.0),
+    );
+    for collector in &snapshot.collectors {
+        let value = match collector.state {
+            CollectorState::Ready => 1,
+            CollectorState::Disabled | CollectorState::Failed | CollectorState::NotImplemented => 0,
+        };
+        let name = match collector.collector.as_str() {
+            "api" | "interfaces" | "routing" | "firewall" | "conntrack" => {
+                collector.collector.as_str()
+            }
+            _ => continue,
+        };
+        output.push_str(&format!(
+            "lsg_collector_ready{{collector=\"{name}\"}} {value}\n"
+        ));
+    }
+    output
+}
+
+fn push_metric(output: &mut String, name: &str, value: Option<f64>) {
+    if let Some(value) = value.filter(|value| value.is_finite()) {
+        output.push_str(&format!("{name} {value}\n"));
+    }
+}
 
 pub(crate) fn collect() -> MonitoringSnapshot {
     collect_with_source("local_procfs", false)
@@ -84,6 +248,8 @@ fn collect_with_source(source: &str, synthetic: bool) -> MonitoringSnapshot {
         .unwrap_or_default();
     MonitoringSnapshot {
         captured_at_unix_ms: now.as_millis().try_into().unwrap_or(u64::MAX),
+        sample_interval_ms: SAMPLE_INTERVAL.as_millis() as u64,
+        stale: false,
         source: source.to_owned(),
         state: if state == MonitoringState::Complete {
             MonitoringState::Partial
@@ -91,6 +257,8 @@ fn collect_with_source(source: &str, synthetic: bool) -> MonitoringSnapshot {
             state
         },
         resources,
+        cpu_utilization_millipercent: if synthetic { Some(37_500) } else { None },
+        memory_utilization_millipercent: if synthetic { Some(37_500) } else { None },
         collectors: [
             ("api", CollectorState::Ready, "process_available"),
             (
@@ -263,6 +431,35 @@ mod tests {
         );
         assert_eq!(parse_loadavg("NaN 0 0"), None);
         assert_eq!(parse_uptime("1.1234"), None);
+    }
+
+    #[test]
+    fn utilization_uses_counter_deltas_and_keeps_invalid_samples_absent() {
+        assert_eq!(cpu_utilization((150, 120), (100, 80)), Some(20_000));
+        assert_eq!(cpu_utilization((100, 80), (100, 80)), None);
+        assert_eq!(cpu_utilization((90, 81), (100, 80)), None);
+        assert_eq!(cpu_utilization((120, 101), (100, 80)), None);
+        assert_eq!(memory_utilization(100, 25), Some(75_000));
+        assert_eq!(memory_utilization(0, 0), None);
+        assert_eq!(memory_utilization(100, 101), None);
+    }
+
+    #[test]
+    fn samples_are_stale_only_after_the_bounded_freshness_window() {
+        assert!(!is_stale(Duration::from_secs(15)));
+        assert!(is_stale(Duration::from_millis(15_001)));
+    }
+
+    #[test]
+    fn prometheus_metrics_omit_absent_values_and_use_fixed_collector_labels() {
+        let mut sample = demo();
+        sample.cpu_utilization_millipercent = None;
+        let output = prometheus(&sample);
+        assert!(!output.contains("lsg_system_cpu_utilization_ratio "));
+        assert!(output.contains("lsg_system_memory_utilization_ratio 0.375"));
+        assert!(output.contains("lsg_collector_ready{collector=\"api\"} 1"));
+        assert!(output.contains("lsg_collector_ready{collector=\"routing\"} 0"));
+        assert!(!output.contains("hostname"));
     }
 
     #[test]

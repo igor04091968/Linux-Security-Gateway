@@ -8,6 +8,14 @@
 - Полный local `scripts/ci.sh` прошёл; cargo audit оставил только разрешённую пометку `paste 1.0.15` (`RUSTSEC-2024-0436`). Runtime permission/oracle, FR-02 full semantics, FR-04–FR-10 и RC 1.0 ещё не закрыты.
 - Добавлен partial FR-04 `/proc` resource snapshot с bounded parsing, server-side DiagnosticsView и explicit synthetic DEMO; сетевые collectors/drift показываются как not implemented.
 - Добавлен partial FR-05 candidate engine: versioned typed model, deterministic semantic digest/diff, reference/family/order validation, bounded SQLite drafts, expected-base check, role-scoped API и транзакционный audit. UI поддерживает создание, diff и schema-check; Apply и ownership transfer отсутствуют.
+- Добавлен partial FR-04 sampler: bounded `/proc` polling с интервалом 5 секунд, CPU/RAM utilization, stale marker, session-protected Prometheus endpoint и UI refresh. Сетевые collectors/drift по-прежнему не реализованы.
+
+## 0.3.6 · Monitoring sampler increment
+
+- Сбор `/proc` ограничен размером каждого файла 64 KiB; worker пропускает пропущенные интервалы и публикует последний sample.
+- CPU utilization рассчитывается только по двум монотонным samples; отсутствие или reset counters остаётся `null`.
+- Добавлены freshness/stale, защищённый `GET /api/v1/metrics`, RBAC/browser regression и видимое автообновление UI.
+- Network link/routing/firewall/conntrack monitoring и drift detection остаются PARTIAL/NOT IMPLEMENTED.
 
 ## 0.3.5 · Configuration candidate engine increment
 

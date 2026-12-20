@@ -1995,7 +1995,7 @@ fn StatusMonitoringPage() -> impl IntoView {
     let loading = RwSignal::new(true);
     let error = RwSignal::new(None::<String>);
     let refresh = move || {
-        loading.set(true);
+        loading.set(snapshot.get_untracked().is_none());
         error.set(None);
         spawn_local(async move {
             match get_json::<MonitoringSnapshot>("/api/v1/monitoring").await {
@@ -2006,6 +2006,25 @@ fn StatusMonitoringPage() -> impl IntoView {
         });
     };
     refresh();
+    let polling = RwSignal::new(true);
+    on_cleanup(move || polling.set(false));
+    let polled_snapshot = snapshot;
+    let polled_error = error;
+    spawn_local(async move {
+        loop {
+            TimeoutFuture::new(5_000).await;
+            if !polling.get_untracked() {
+                break;
+            }
+            match get_json::<MonitoringSnapshot>("/api/v1/monitoring").await {
+                Ok(value) => {
+                    polled_snapshot.set(Some(value));
+                    polled_error.set(None);
+                }
+                Err(problem) => polled_error.set(Some(problem)),
+            }
+        }
+    });
 
     view! {
         <div class="page-heading">
@@ -2015,7 +2034,7 @@ fn StatusMonitoringPage() -> impl IntoView {
         <section class="panel rules-panel">
             <div class="section-heading">
                 <div><h2>"Системные ресурсы и состояние collectors"</h2>
-                    <p class="muted">"Снимок локальных /proc counters. CPU показан накопительными ticks, не расчётным процентом."</p></div>
+                    <p class="muted">"Локальные /proc counters; API пересчитывает метрики каждые 5 секунд. Prometheus endpoint защищён той же сессией."</p></div>
                 <button class="button secondary" disabled=move || loading.get() on:click=move |_| refresh()>"Обновить"</button>
             </div>
             <div class="notice info" role="status"><strong>"READ ONLY"</strong><span>"Сбор не меняет систему. Интерфейсные, routing, firewall и conntrack мониторинговые collectors пока не реализованы."</span></div>
@@ -2028,12 +2047,14 @@ fn StatusMonitoringPage() -> impl IntoView {
                     <span>{move || snapshot.get().map(|value| format!("Статус: {:?}", value.state)).unwrap_or_default()}</span>
                     <span>{move || snapshot.get().map(|value| format!("Источник: {}", value.source)).unwrap_or_default()}</span>
                     <span>{move || snapshot.get().map(|value| format!("Unix ms: {}", value.captured_at_unix_ms)).unwrap_or_default()}</span>
+                    <span>{move || snapshot.get().map(|value| if value.stale { "Данные устарели".to_owned() } else { format!("Данные актуальны · интервал {} ms", value.sample_interval_ms) }).unwrap_or_default()}</span>
                 </div>
+                <p class="muted">"Метрики: GET /api/v1/metrics · доступ требует активной сессии и diagnostics.view."</p>
                 <dl class="status-list monitoring-resources">
-                    <dt>"CPU total ticks"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.cpu_total_ticks).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
-                    <dt>"CPU idle ticks"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.cpu_idle_ticks).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"CPU utilization"</dt><dd>{move || snapshot.get().and_then(|value| value.cpu_utilization_millipercent).map(|value| format!("{:.1}%", f64::from(value) / 1000.0)).unwrap_or_else(|| "Ожидание второго sample".to_owned())}</dd>
                     <dt>"Memory total bytes"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.memory_total_bytes).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
                     <dt>"Memory available bytes"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.memory_available_bytes).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"Memory utilization"</dt><dd>{move || snapshot.get().and_then(|value| value.memory_utilization_millipercent).map(|value| format!("{:.1}%", f64::from(value) / 1000.0)).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
                     <dt>"Load average 1 / 5 / 15 min × 1000"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.load_average_milli).map(|values| format!("{} / {} / {}", values[0], values[1], values[2])).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
                     <dt>"Uptime milliseconds"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.uptime_milliseconds).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
                 </dl>

@@ -122,6 +122,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 | `GET /api/v1/network/routing/routes/{order}` | сессия + `diagnostics.view` | Typed детали route по порядку внутри снимка |
 | `GET /api/v1/firewall/discovery` | сессия + `diagnostics.view` | Постраничный read-only nftables inventory; `offset`, `limit`, `q`, `kind`, `refresh`; источник отключён по умолчанию |
 | `GET /api/v1/monitoring` | сессия + `diagnostics.view` | Partial read-only `/proc` resource snapshot; сетевые collectors и drift не реализованы |
+| `GET /api/v1/metrics` | сессия + `diagnostics.view` | Ограниченные Prometheus resource metrics; collector health не означает готовность сетевого backend |
 | неизвестный `/api/v1/*` | — | JSON 404 |
 
 Подробности сессий изложены в [AUTHENTICATION_FLOW.md](AUTHENTICATION_FLOW.md); формат локального IPC — в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).

@@ -1,10 +1,10 @@
 # Configuration engine implementation status
 
-Version 0.3.5 contains an offline candidate-store slice of FR-05. It does not represent a complete desired-state engine and does not configure the host.
+Version 0.3.5 introduced an offline candidate-store slice of FR-05; version 0.3.6 adds global storage limits. It does not represent a complete desired-state engine and does not configure the host.
 
 ## Model and limits
 
-`lsg-core::ConfigDocument` uses schema version 1 and a closed enum for interface, address group, route and stateless firewall rule intents. Unknown fields and object kinds fail deserialization. The document is limited to 5,000 objects and 1 MiB. IDs, interface names, MTU, prefixes, address family, protocol/family pairs, route key uniqueness, rule ordinals and object references receive deterministic validation. Routes can depend on an interface object; firewall selectors can depend on an address group. The validator returns a stable dependency order and issue codes without logging object values.
+`lsg-core::ConfigDocument` uses schema version 1 and a closed enum for interface, address group, route and stateless firewall rule intents. Unknown fields and object kinds fail deserialization. A document is limited to 5,000 objects and 1 MiB; the SQLite store is limited to 100 candidates and 64 MiB of candidate JSON in total. Full-store writes fail with an explicit storage error; they do not prune old audit-linked drafts. IDs, interface names, MTU, prefixes, address family, protocol/family pairs, route key uniqueness, rule ordinals and object references receive deterministic validation. Routes can depend on an interface object; firewall selectors can depend on an address group. The validator returns a stable dependency order and issue codes without logging object values.
 
 `ConfigDocument::digest()` hashes canonical JSON with SHA-256. Top-level object and address-group entry order do not affect the digest. Rule order is represented by an explicit per-chain ordinal. `diff()` reports added, changed and removed objects by stable ID; it does not compile kernel operations.
 

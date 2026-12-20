@@ -209,6 +209,7 @@ try {
   await page.locator('#login-username').waitFor();
   await take(page, 'task002-login-1440x900.png');
   assert.equal((await page.request.get(`${normalBase}/api/v1/firewall/rules`)).status(), 401);
+  assert.equal((await page.request.get(`${normalBase}/api/v1/metrics`)).status(), 401);
   assert.equal((await (await page.request.get(`${normalBase}/api/v1/auth/setup-status`)).json()).initialized, true);
   await page.locator('#login-username').fill(testUsername);
   await page.locator('#login-password').fill(testPassword);
@@ -266,6 +267,17 @@ try {
   assert.equal(normalRulesResponse.status(), 200);
   assert.equal(normalRules.state, 'source_disabled');
   assert.deepEqual(normalRules.rules, []);
+  const monitorSnapshotResponse = await page.request.get(`${normalBase}/api/v1/monitoring`);
+  assert.equal(monitorSnapshotResponse.status(), 200);
+  const monitorSnapshot = await monitorSnapshotResponse.json();
+  assert.equal(monitorSnapshot.sample_interval_ms, 5000);
+  assert.equal(monitorSnapshot.stale, false);
+  const metricsResponse = await page.request.get(`${normalBase}/api/v1/metrics`);
+  assert.equal(metricsResponse.status(), 200);
+  assert.match(metricsResponse.headers()['content-type'], /text\/plain; version=0\.0\.4/);
+  const metricsBody = await metricsResponse.text();
+  assert.match(metricsBody, /lsg_monitoring_snapshot_stale 0/);
+  assert.doesNotMatch(metricsBody, /127\.0\.0\.1/);
   await take(page, 'task001-dashboard-normal-1440x900.png');
   await noHorizontalOverflow(page, 'обычный dashboard 1440x900');
 
@@ -444,7 +456,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
-  await page.getByText('LSG 0.3.5', { exact: false }).waitFor();
+  await page.getByText('LSG 0.3.6', { exact: false }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');
@@ -542,7 +554,7 @@ try {
   await liveRoutingPage.locator('.routing-meta').waitFor();
   assert.ok(
     (await liveRoutingPage.locator('.routing-meta').innerText()).includes('LOCAL READ-ONLY · NETLINK_ROUTE'),
-    `Страница должна показывать LOCAL READ-ONLY snapshot. Текст: ${(await liveRoutingPage.locator('.routing-panel').innerText()).slice(0, 600)}`,
+    'Страница должна показывать LOCAL READ-ONLY snapshot.',
   );
   await liveRoutingPage.getByText(/Netlink: \d+ requests \/ \d+ datagrams \/ \d+ messages/).waitFor();
   await noHorizontalOverflow(liveRoutingPage, 'live routing 1440x900');
@@ -633,6 +645,7 @@ try {
   await page.getByRole('heading', { level: 1, name: 'Monitoring' }).waitFor();
   await page.locator('.monitoring-resources').waitFor();
   assert.ok((await page.locator('.routing-meta').innerText()).includes('demo_synthetic'));
+  assert.ok((await page.locator('.monitoring-resources').innerText()).includes('37.5%'));
   await take(page, 'monitoring-demo-1440x900.png');
   await noHorizontalOverflow(page, 'monitoring 1440x900');
   await page.setViewportSize({ width: 390, height: 844 });

@@ -61,6 +61,7 @@ async fn fixture_with_discovery(
         conntrack_cache: Arc::default(),
         conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         conntrack_last_refresh: Arc::default(),
+        monitoring: monitoring::Sampler::default(),
     };
     (
         app(
@@ -344,6 +345,43 @@ async fn monitoring_is_session_protected_and_marks_unimplemented_network_collect
     );
     assert_eq!(body.get("hostname"), None);
     assert_eq!(body.get("raw_datagrams"), None);
+}
+
+#[tokio::test]
+async fn prometheus_metrics_require_diagnostics_permission_and_omit_missing_samples() {
+    let (router, _, grant) = fixture(RunMode::Demo, Role::ReadOnly).await;
+    let anonymous = send(
+        &router,
+        Method::GET,
+        "/api/v1/metrics",
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let response = send(
+        &router,
+        Method::GET,
+        "/api/v1/metrics",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/plain; version=0.0.4; charset=utf-8"
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let metrics = std::str::from_utf8(&body).unwrap();
+    assert!(metrics.contains("lsg_system_memory_utilization_ratio 0.375"));
+    assert!(metrics.contains("lsg_monitoring_snapshot_stale 0"));
+    assert!(!metrics.contains("127.0.0.1"));
 }
 
 #[tokio::test]
@@ -767,6 +805,7 @@ async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
         conntrack_cache: Arc::default(),
         conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         conntrack_last_refresh: Arc::default(),
+        monitoring: monitoring::Sampler::default(),
     };
     let router = app(state, PathBuf::from("missing"));
     let body = serde_json::json!({"username":"owner", "password":TEST_PASSWORD});
@@ -1223,6 +1262,7 @@ async fn ipc_api_uses_typed_protocol_and_checks_agent_peer_uid() {
         conntrack_cache: Arc::default(),
         conntrack_refresh_gate: Arc::new(tokio::sync::Semaphore::new(1)),
         conntrack_last_refresh: Arc::default(),
+        monitoring: monitoring::Sampler::default(),
     };
     let router = app(state, PathBuf::from("missing"));
     let result = send(

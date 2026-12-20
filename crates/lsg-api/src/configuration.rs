@@ -194,6 +194,13 @@ async fn create_candidate(
                 "Configuration candidate превышает лимит размера",
             ));
         }
+        Err(SecurityError::ConfigurationStoreFull) => {
+            return Err(auth::api_error(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "configuration_store_full",
+                "Локальное хранилище candidate достигло установленного лимита",
+            ));
+        }
         Err(_) => return Err(auth::internal_error()),
     };
     let summary = ConfigurationCandidateSummary {

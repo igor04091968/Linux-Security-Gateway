@@ -32,7 +32,7 @@
 
 Состояние FR-03 на 2026-12-20: добавлен bounded IPv4/IPv6 `CT_GET` read-only collector с tuples, NAT association, conntrack status/TCP state, timeout, mark, zone, API RBAC/audit/pagination и UI. Gate остаётся **PARTIAL**: нет доказательства непривилегированного runtime чтения на целевом ядре, независимого native oracle, полной compatibility/negative/failure-injection матрицы и полного browser CI. См. [CONNTRACK_DISCOVERY.md](CONNTRACK_DISCOVERY.md).
 
-Состояние FR-04 на 2026-12-20: доступен ограниченный authenticated `/proc` snapshot ресурсов и read-only Status UI. Это **PARTIAL** и не заявляет периодический мониторинг или drift detection. Link/routing/firewall/conntrack collectors, metrics integration, refresh policy и failure-injection ещё не реализованы. См. [MONITORING.md](MONITORING.md).
+Состояние FR-04 на 2026-12-20: доступен authenticated 5-секундный bounded `/proc` sampler с CPU/RAM utilization, stale marker, защищённым Prometheus endpoint и read-only Status UI. Это **PARTIAL**: link/routing/firewall/conntrack collectors, drift detection, failure-injection и performance qualification остаются открыты. См. [MONITORING.md](MONITORING.md).
 
 ## Будущие проверки продукта
 
