@@ -12,6 +12,7 @@
 
 - Добавлены authenticated local `/proc` counters и страница `Status → Monitoring`; CPU остаётся в ticks и не маскируется под utilization percentage.
 - Status snapshot и UI явно сохраняют `PARTIAL`, пока interface/routing/firewall/conntrack monitoring и drift detection отсутствуют.
+- Добавлены локальная сборка DEB для Ubuntu 24.04 amd64, отключённые по умолчанию systemd units, SPDX 2.3 SBOM, release manifest и SHA-256 checksums. Пакет не устанавливался; FR-08 остаётся PARTIAL.
 
 ## 0.3.3 · LSG Release Program increment
 

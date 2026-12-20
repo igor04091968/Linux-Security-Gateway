@@ -1,0 +1,38 @@
+[Unit]
+Description=Linux Security Gateway local WebConfigurator API
+After=network.target lsg-agent.service
+Wants=lsg-agent.service
+
+[Service]
+Type=simple
+User=lsg
+Group=lsg
+StateDirectory=lsg
+StateDirectoryMode=0700
+Environment=LSG_DATABASE_URL=sqlite:///var/lib/lsg/lsg.sqlite3
+Environment=LSG_IPC_SOCKET=/run/lsg/agent.sock
+Environment=LSG_WEB_DIR=/usr/share/lsg/web
+Environment=LSG_DEV_PORT=8443
+EnvironmentFile=-/etc/lsg/lsg.env
+ExecStart=/usr/bin/lsg-api
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/lsg /run/lsg
+
+[Install]
+WantedBy=multi-user.target

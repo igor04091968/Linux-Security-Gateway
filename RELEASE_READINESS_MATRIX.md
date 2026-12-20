@@ -11,9 +11,9 @@
 |FR-05 Configuration Engine|NOT STARTED|Нет running/candidate/revision/ChangeSet implementation|CAS revisions, schema, validation, semantic diff, dependency graph, conflict, durable audit/capabilities|
 |FR-06 Configuration Management|NOT STARTED|Write-capable modules не реализованы|Каждая предусмотренная capability и ownership contract|
 |FR-07 Safe Apply|NOT STARTED|Нет apply/watchdog/rollback engine|Journal, backup, preflight, CAS, confirm deadline, independent watchdog and failure injection; actual apply separately gated|
-|FR-08 Standalone deployment|NOT STARTED|DEB/systemd files and packages не сформированы|Debian/Ubuntu matrix, least privilege, upgrade/rollback, offline package, SBOM/checksums|
+|FR-08 Standalone deployment|PARTIAL|Ubuntu 24.04 amd64 DEB assembled locally; systemd units/sysusers, offline package contents, SPDX 2.3 SBOM, release manifest and SHA-256 validated without installation|Other OS/architectures, signed package/repository, service lifecycle, environment provisioning, upgrade/rollback, backup/restore and install/remove validation; см. [Deployment Guide](DEPLOYMENT_GUIDE_RU.md)|
 |FR-09 UI completion|PARTIAL|Auth, interfaces, routes and nft read-only diagnostics|Conntrack/monitoring/change set/diff/apply/rollback/audit completion, RU localization, accessibility and responsive browser coverage|
-|FR-10 Release Candidate|NOT READY|Current `scripts/ci.sh` completed with exit 0: fmt, strict Clippy, workspace tests, release/WASM builds, dependency boundaries, cargo audit, Playwright and HTTPS regression|Performance/failure-injection, compatibility/kernel matrix, package validation and all mandatory FR-01–FR-10 capabilities|
+|FR-10 Release Candidate|NOT READY|Previous CI passed fmt, strict Clippy, 105 Rust tests, release/WASM builds, dependency boundaries, cargo audit, Playwright and HTTPS regression. Local package validation also passed for Ubuntu 24.04 amd64|Latest CI after package validation integration; performance/failure-injection, compatibility/kernel matrix, signed release and all mandatory FR-01–FR-10 capabilities|
 
 ## Global release gates
 

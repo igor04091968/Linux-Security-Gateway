@@ -1,0 +1,31 @@
+# Руководство администратора LSG
+
+## Вход и роли
+
+Создайте первый SuperAdmin командой `lsgctl admin init`; стандартной учётной записи и пароля нет. Используйте личные учётные записи и назначайте минимально необходимые роли: SuperAdmin, FirewallAdmin, NetworkAdmin, SecurityAuditor или ReadOnly. Сервер применяет granular permissions и default deny; скрытие кнопки в браузере не является проверкой доступа.
+
+## Режимы данных
+
+- Обычный режим: реальные сетевые данные не собираются по умолчанию.
+- `LOCAL READ-ONLY`: явно включённый агент выполняет только разрешённые GET dump и возвращает типизированный локальный snapshot.
+- `DEMO`: отдельный явный запуск с `LSG_DEMO=1`, содержит синтетические значения и постоянно показывает DEMO badge.
+
+Ошибка LOCAL READ-ONLY не включает DEMO автоматически. Для статуса таблиц и известных ограничений используйте страницу Monitoring и readiness matrix.
+
+## Статус реализации
+
+Интерфейсы, маршруты, RPDB, neighbours и nexthops имеют локальный read-only scope. Native nftables и conntrack inventory остаются PARTIAL; некоторые ядра откажут непривилегированному пользователю. Базовая system resource telemetry читает ограниченный `/proc` snapshot. Link/routing/firewall/conntrack periodic collectors, drift detection, configuration editor и Apply/rollback UI не реализованы.
+
+Не трактуйте ARP/NDP STALE entry как признак доступности узла. Не трактуйте наличие маршрута как доказательство фактического пути пакета. Значения `null`, PARTIAL, DISABLED, PermissionDenied и NOT IMPLEMENTED являются частью результата.
+
+## Изменение системы
+
+В версии 0.3.4 нет рабочего редактора сетевой конфигурации и нет операции Apply. Не изменяйте сеть через предположение, что просмотренные snapshots дают LSG право владения объектами. Любое управление требует отдельного implementation и acceptance gate, включая ownership, stale revision rejection и проверенный rollback.
+
+## Журналы и данные
+
+SQLite security audit содержит субъекта, операцию, объект и результат. Пароли, сессионные токены, сетевые tuple values, raw Netlink bytes и системные metrics в audit не записываются. Не помещайте секреты, сертификаты или private keys в обычные заметки, screenshots или диагностические отчёты.
+
+## Восстановление и поддержка
+
+Перед обслуживанием сохраняйте приватную копию `/var/lib/lsg`; не копируйте её в Git или screenshots. Установка, backup/restore workflow и downgrade пока не имеют production acceptance. См. [Deployment Guide](DEPLOYMENT_GUIDE_RU.md), [Release Readiness Matrix](RELEASE_READINESS_MATRIX.md) и [Acceptance Criteria](ACCEPTANCE_CRITERIA.md).

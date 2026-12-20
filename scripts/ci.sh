@@ -26,4 +26,5 @@ if rg -n 'netlink-packet|rtnetlink|netlink-sys|nftables-rs|rustables|nftnl' /tmp
     exit 1
 fi
 scripts/check-boundaries.sh
+scripts/package-release.sh --no-build
 scripts/browser-ci.sh
