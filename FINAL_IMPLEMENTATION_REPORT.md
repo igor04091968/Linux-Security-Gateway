@@ -2,7 +2,7 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-20  
-**Implemented version:** 0.3.6
+**Implemented version:** 0.3.7
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
 ## Baseline and drift
@@ -25,21 +25,23 @@ Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PA
 
 Previously committed increments provide local TASK-003.2 route discovery, partial GET-only nftables and conntrack inventory, `/proc` resource snapshots, and an Ubuntu 24.04 amd64 DEB packaging path. Their scope remains as recorded in the individual reports.
 
+Version 0.3.7 adds bounded typed projections for the decoder-supported nftables `bitwise`, `cmp`, `immediate`, `lookup`, `meta`, and `payload` attributes. Unknown values remain opaque and raw datagrams stay agent-local; every firewall rule remains OPAQUE because register flow, verdict, NAT, and complete rule semantics are not implemented. IPC is now protocol v7. Rules are still exposed only through opt-in read-only discovery.
+
 ## Verification
 
 The current `scripts/ci.sh` run completed through its final browser and HTTPS checks:
 
 - Formatting and strict Clippy: PASS.
-- Workspace tests: PASS, 122 Rust tests.
+- Workspace tests: PASS, 126 Rust tests.
 - Release binaries and WASM build: PASS.
 - Agent self-test: PASS; it reported `netlink_socket_opened=false` and `privileged_operations=false`.
 - Dependency boundary checks: PASS; API/WASM have no Netlink dependency and collectors use fixed read-only requests.
-- Playwright browser checks and HTTPS regression: PASS.
-- Browser CI exercised one unprivileged local live API read for routes, nftables discovery, and conntrack. It asserts the data source and accepted subsystem status without persisting or logging live values. Repeated runtime cycles, exact live record counts, and an independent nft/conntrack oracle were not run.
+- Playwright browser checks and HTTPS regression: PASS; added a synthetic nftables-expression fixture and 1440×900 / 390×844 evidence screenshots.
+- Browser CI exercised the accepted route/conntrack paths and 10 sequential local nftables reads. All 10 nftables attempts returned structured `PermissionDenied` (zero readable rules; 28–40 ms); direct unprivileged `nft -j list ruleset` also returned `PermissionDenied`. The cycle counts were stable, but this does not validate data completeness; FR-02 runtime acceptance remains PARTIAL. No rule body or live network identity was persisted or logged.
 - Ubuntu 24.04 amd64 package assembly and service-file verification: PASS, without installation.
 - `cargo audit`: one allowed unmaintained-crate warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`); no vulnerability finding was reported.
 
-The local DEB and release metadata are produced under `target/release-artifacts/0.3.6/`. The package is unsigned. Browser evidence uses synthetic/demo data and is stored under `docs/evidence/`.
+The local DEB and release metadata are produced under `target/release-artifacts/0.3.7/`. The package is unsigned. Browser evidence uses synthetic/demo data and is stored under `docs/evidence/`.
 
 ## Release gate
 
@@ -55,5 +57,6 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [Deployment guide](DEPLOYMENT_GUIDE_RU.md)
 - [Administrator guide](ADMINISTRATOR_GUIDE_RU.md)
 - [Release notes](RELEASE_NOTES.md)
+- [FR-02 typed expression projection report](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
-- SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.6/`
+- SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.7/`

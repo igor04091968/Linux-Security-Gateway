@@ -5,9 +5,10 @@
 |Ubuntu 24.04, amd64, local developer account|Full `scripts/ci.sh`; DEB build/inspection; `systemd-analyze verify` in a temporary root|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
-|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate workflow|PASS in CI harness|
+|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate workflow and bounded nftables expression DTO fixture|PASS in CI harness; screenshots in `docs/evidence/`|
 |TASK-003.2 local kernel runtime|Previously accepted ten-cycle unprivileged read-only route discovery and independent oracle, documented in task report and Memora #9731|PASS for that bounded historical gate only|
-|Current-kernel nftables and conntrack runtime|Playwright CI made one local unprivileged live API read for each subsystem and accepted its typed source/status; it did not persist addresses, MACs, or record bodies|SMOKE ONLY; exact counts, repeatability, and independent native oracle NOT TESTED|
+|Current-kernel nftables runtime|Ten sequential local unprivileged API reads returned structured `PermissionDenied`, with zero readable rules; native `nft -j list ruleset` returned `PermissionDenied` too. Only anonymized status/count/timing data was retained.|READ PATH VERIFIED TO ERROR HANDLING; live data and oracle comparison NOT TESTED|
+|Current-kernel conntrack runtime|Playwright CI made one local unprivileged API read and verified typed source/status without persisting record bodies|SMOKE ONLY; exact counts, repeatability, and independent native oracle NOT TESTED|
 |Other kernel versions, distributions, architectures|No compatibility runs|NOT TESTED|
 |DEB install, upgrade, downgrade, remove, rollback|Not executed|NOT TESTED|
 |Production deployment or privileged acceptance|Not executed|NOT TESTED; separate owner gate|

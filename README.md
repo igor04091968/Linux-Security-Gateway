@@ -120,7 +120,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 | `GET /api/v1/network/interfaces`, `/interfaces/{ifindex}`, `/addresses`, `/statistics` | сессия + `network.interfaces.view` | Read-only `NETLINK_ROUTE`; выключен по умолчанию, без WAN/LAN auto-assignment |
 | `GET /api/v1/network/routing/routes`, `/tables`, `/policy-rules`, `/neighbours`, `/nexthops` | сессия + `diagnostics.view` | Read-only IPv4/IPv6 routes, RPDB, ARP/NDP, nexthop; выключен по умолчанию; `offset`, `limit`, `q`, `family`, для routes также `table`, `interface`, `gateway`, `protocol`, `route_type`; `refresh=true` ограничен по частоте |
 | `GET /api/v1/network/routing/routes/{order}` | сессия + `diagnostics.view` | Typed детали route по порядку внутри снимка |
-| `GET /api/v1/firewall/discovery` | сессия + `diagnostics.view` | Постраничный read-only nftables inventory; `offset`, `limit`, `q`, `kind`, `refresh`; источник отключён по умолчанию |
+| `GET /api/v1/firewall/discovery` | сессия + `diagnostics.view` | Постраничный read-only nftables inventory и bounded typed expression fields; неизвестные значения остаются opaque; `offset`, `limit`, `q`, `kind`, `refresh`; источник отключён по умолчанию |
 | `GET /api/v1/monitoring` | сессия + `diagnostics.view` | Partial read-only `/proc` resource snapshot; сетевые collectors и drift не реализованы |
 | `GET /api/v1/metrics` | сессия + `diagnostics.view` | Ограниченные Prometheus resource metrics; collector health не означает готовность сетевого backend |
 | неизвестный `/api/v1/*` | — | JSON 404 |
@@ -160,6 +160,7 @@ FR-05 содержит только ограниченный candidate/diff/sche
 - [ADR-015 TASK-003.2](ARCHITECTURE_DECISION_RECORDS.md#adr-015--read-only-routing-и-neighbour-discovery-task-0032)
 - [Отчёт TASK-003.2](TASK-003.2_IMPLEMENTATION_REPORT.md)
 - [Read-only nftables discovery](FIREWALL_DISCOVERY.md)
+- [FR-02 typed expression projection increment](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
 - [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [ADR-019 candidate configuration store](ARCHITECTURE_DECISION_RECORDS.md#adr-019--revision-checked-candidate-configuration-store)

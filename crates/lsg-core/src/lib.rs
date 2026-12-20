@@ -24,7 +24,8 @@ pub use conntrack::{
     ConntrackPage, ConntrackRecord, ConntrackSnapshot, ConntrackSubsystemStatus, ConntrackTuple,
 };
 pub use firewall::{
-    AgentFirewallResponse, FirewallDataState, FirewallRecord, FirewallSubsystemStatus,
+    AgentFirewallResponse, FirewallDataState, FirewallExpression, FirewallExpressionAttribute,
+    FirewallRecord, FirewallSubsystemStatus,
 };
 pub use health::{HealthReport, ReadinessReport};
 pub use monitoring::{

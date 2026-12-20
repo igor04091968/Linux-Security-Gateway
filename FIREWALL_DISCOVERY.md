@@ -8,7 +8,7 @@
 Linux NETLINK_NETFILTER
   → shared bounded raw-datagram transport
   → lsg-agent (explicit read-only capability)
-  → typed IPC v5
+  → typed IPC v7
   → authenticated Axum API with server-side pagination
   → Leptos Firewall / Read-only Discovery
 ```
@@ -23,7 +23,7 @@ Raw datagram сохраняется до typed decode в агентской па
 
 ## Доступная projection
 
-API/UI получают kind, family, таблицу/цепочку/имя, decimal handle, список expression names, порядковые attribute type IDs и `opaque` marker. Неизвестные и повторяющиеся attribute IDs не нормализуются в уникальный набор: порядок и повторы остаются в DTO. Opaque значения и точные expression trees остаются в raw capture агента.
+API/UI получают kind, family, таблицу/цепочку/имя, decimal handle, список expression names, порядковые attribute type IDs и `opaque` marker. Для `bitwise`, `cmp`, `immediate`, `lookup`, `meta` и `payload` передаётся ограниченная typed-проекция известных полей. Порядок и повторяющиеся поля сохраняются; значения неизвестных NLA не публикуются. На expression приходится максимум 32 поля, на rule — 16 expressions, на dump — 128 projected fields; обрезка помечает record/snapshot как PARTIAL. Opaque значения и точные expression trees остаются в raw capture агента.
 
 Текущая версия не строит полное семантическое представление expression values, NAT, verdict graph, counters, sets/maps contents, userdata, stateful objects или flowtable device associations. Эти records обозначаются OPAQUE; subsystem и общий snapshot получают PARTIAL. Отображение kind `set_or_map`/`map` является классификацией по доступным SET attributes и не заменяет полный map semantics.
 

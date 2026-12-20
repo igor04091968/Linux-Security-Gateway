@@ -6,14 +6,14 @@
 
 use netlink_packet_core::ParseableParametrized;
 use netlink_packet_core::{
-    NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage, NetlinkPayload,
+    NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage, NetlinkPayload, Nla,
 };
 use netlink_packet_netfilter::{
     NetfilterHeader, NetfilterMessage, NetfilterMessageInner, NetfilterProtoFamily,
     nftables::{
-        Bitwise, ChainMessage, Cmp, ExpressionAttribute, Expressions, Immediate, ListAttribute,
-        Lookup, Meta, NfTablesMessage, Payload, RuleAttribute, RuleMessage, SetElementList,
-        SetElementMessage, SetMessage, TableMessage,
+        Bitwise, ChainMessage, Cmp, DataAttribute, ExpressionAttribute, Expressions, Immediate,
+        ListAttribute, Lookup, Meta, MetaKey, NfTablesMessage, Operator, Payload, Register,
+        RuleAttribute, RuleMessage, SetElementList, SetElementMessage, SetMessage, TableMessage,
     },
 };
 
@@ -24,6 +24,8 @@ const NLM_F_DUMP_INTR: u16 = 0x10;
 const NLM_F_MULTIPART: u16 = 0x2;
 const NLMSG_ERROR: u16 = 2;
 const NLMSG_DONE: u16 = 3;
+const MAX_EXPRESSION_NAME_CHARS: usize = 64;
+const MAX_EXPRESSION_ATTRIBUTES: usize = 32;
 const NLMSG_OVERRUN: u16 = 4;
 
 /// Fixed nftables inventory operations. No caller-controlled netlink type or
@@ -157,9 +159,25 @@ pub struct RuleProjection {
     pub chain: Option<String>,
     pub handle: Option<u64>,
     pub expressions: Vec<String>,
+    pub expression_details: Vec<ExpressionProjection>,
     pub opaque: bool,
     pub editable: bool,
     pub read_only_reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpressionProjection {
+    pub name: String,
+    pub attributes: Vec<ExpressionAttributeProjection>,
+    pub decoded: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpressionAttributeProjection {
+    pub kind: u16,
+    pub field: String,
+    pub value: Option<String>,
+    pub recognized: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -555,6 +573,7 @@ fn project(message: &NetfilterMessage) -> RuleProjection {
     let mut chain = None;
     let mut handle = None;
     let mut expressions = Vec::new();
+    let mut expression_details = Vec::new();
     let mut opaque = rule.is_none();
     if let Some(rule) = rule {
         project_rule(
@@ -563,6 +582,7 @@ fn project(message: &NetfilterMessage) -> RuleProjection {
             &mut chain,
             &mut handle,
             &mut expressions,
+            &mut expression_details,
             &mut opaque,
         );
     }
@@ -578,6 +598,7 @@ fn project(message: &NetfilterMessage) -> RuleProjection {
         chain,
         handle,
         expressions,
+        expression_details,
         opaque,
         editable: false,
         read_only_reason: reason,
@@ -590,6 +611,7 @@ fn project_rule(
     chain: &mut Option<String>,
     handle: &mut Option<u64>,
     expressions: &mut Vec<String>,
+    expression_details: &mut Vec<ExpressionProjection>,
     opaque: &mut bool,
 ) {
     for attribute in &rule.attributes {
@@ -602,24 +624,48 @@ fn project_rule(
                     match item {
                         ListAttribute::Element(attributes) => {
                             let mut name = None;
+                            let mut data = Vec::new();
+                            let mut names = 0usize;
+                            let mut element_opaque = false;
                             for attribute in attributes {
                                 match attribute {
-                                    ExpressionAttribute::Name(value) => name = Some(value.clone()),
-                                    ExpressionAttribute::Data(expression) => {
-                                        expressions.push(
-                                            name.clone()
-                                                .unwrap_or_else(|| "<без имени>".to_owned()),
-                                        );
-                                        if expression_is_opaque(expression) {
-                                            *opaque = true;
-                                        }
+                                    ExpressionAttribute::Name(value) => {
+                                        names += 1;
+                                        name = Some(value.clone());
                                     }
-                                    ExpressionAttribute::Other(_) => *opaque = true,
-                                    ExpressionAttribute::Unspec => *opaque = true,
-                                    _ => *opaque = true,
+                                    ExpressionAttribute::Data(expression) => data.push(expression),
+                                    ExpressionAttribute::Other(value) => {
+                                        element_opaque = true;
+                                        expression_details.push(ExpressionProjection {
+                                            name: name
+                                                .clone()
+                                                .unwrap_or_else(|| "<unknown>".into()),
+                                            attributes: vec![ExpressionAttributeProjection {
+                                                kind: value.kind(),
+                                                field: "unknown_expression_attribute".into(),
+                                                value: None,
+                                                recognized: false,
+                                            }],
+                                            decoded: false,
+                                        });
+                                    }
+                                    ExpressionAttribute::Unspec => element_opaque = true,
+                                    _ => element_opaque = true,
                                 }
                             }
-                            if name.is_none() {
+                            let name = name.unwrap_or_else(|| "<без имени>".into());
+                            if names != 1 || data.is_empty() {
+                                element_opaque = true;
+                            }
+                            for expression in data {
+                                let projected = project_expression(name.clone(), expression);
+                                if !projected.decoded {
+                                    element_opaque = true;
+                                }
+                                expression_details.push(projected);
+                                expressions.push(name.clone());
+                            }
+                            if element_opaque {
                                 *opaque = true;
                             }
                         }
@@ -640,16 +686,224 @@ fn project_rule(
     }
 }
 
-fn expression_is_opaque(expression: &Expressions) -> bool {
+fn project_expression(name: String, expression: &Expressions) -> ExpressionProjection {
+    let mut attributes = Vec::new();
+    let bounded_name: String = name.chars().take(MAX_EXPRESSION_NAME_CHARS).collect();
+    let mut projection_complete = bounded_name.len() == name.len();
     match expression {
-        Expressions::Bitwise(values) => values.iter().any(|v| matches!(v, Bitwise::Other(_))),
-        Expressions::Cmp(values) => values.iter().any(|v| matches!(v, Cmp::Other(_))),
-        Expressions::Immediate(values) => values.iter().any(|v| matches!(v, Immediate::Other(_))),
-        Expressions::Lookup(values) => values.iter().any(|v| matches!(v, Lookup::Other(_))),
-        Expressions::Meta(values) => values.iter().any(|v| matches!(v, Meta::Other(_))),
-        Expressions::Payload(values) => values.iter().any(|v| matches!(v, Payload::Other(_))),
-        _ => true,
+        Expressions::Bitwise(values) => {
+            for value in values {
+                let (field, text, recognized) = match value {
+                    Bitwise::Unspecified => ("unspecified", None, true),
+                    Bitwise::SourceRegister(v) => {
+                        ("source_register", Some(format_register(*v)), true)
+                    }
+                    Bitwise::DestinationRegister(v) => {
+                        ("destination_register", Some(format_register(*v)), true)
+                    }
+                    Bitwise::Length(v) => ("length", Some(v.to_string()), true),
+                    Bitwise::Mask(v) => data_projection("mask", v),
+                    Bitwise::Xor(v) => data_projection("xor", v),
+                    Bitwise::Op(v) => ("operation", Some(v.to_string()), true),
+                    Bitwise::Data(v) => data_projection("data", v),
+                    Bitwise::SourceRegister2(v) => {
+                        ("source_register_2", Some(format_register(*v)), true)
+                    }
+                    Bitwise::Other(_) => ("unknown", None, false),
+                    _ => ("unknown", None, false),
+                };
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
+            }
+        }
+        Expressions::Cmp(values) => {
+            for value in values {
+                let (field, text, recognized) = match value {
+                    Cmp::Unspecified => ("unspecified", None, true),
+                    Cmp::SourceRegister(v) => ("source_register", Some(format_register(*v)), true),
+                    Cmp::Op(v) => (
+                        "operator",
+                        Some(format!("{v:?}")),
+                        !matches!(v, Operator::Other(_)),
+                    ),
+                    Cmp::Data(v) => data_projection("data", v),
+                    Cmp::Other(_) => ("unknown", None, false),
+                    _ => ("unknown", None, false),
+                };
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
+            }
+        }
+        Expressions::Immediate(values) => {
+            for value in values {
+                let (field, text, recognized) = match value {
+                    Immediate::Unspecified => ("unspecified", None, true),
+                    Immediate::DestinationRegister(v) => {
+                        ("destination_register", Some(format_register(*v)), true)
+                    }
+                    Immediate::Data(v) => data_projection("data", v),
+                    Immediate::Other(_) => ("unknown", None, false),
+                    _ => ("unknown", None, false),
+                };
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
+            }
+        }
+        Expressions::Lookup(values) => {
+            for value in values {
+                let (field, text, recognized) = match value {
+                    Lookup::Unspecified => ("unspecified", None, true),
+                    Lookup::Set(v) => {
+                        let (value, complete) = bounded_text(v, 128);
+                        ("set", Some(value), complete)
+                    }
+                    Lookup::SourceRegister(v) => {
+                        ("source_register", Some(format_register(*v)), true)
+                    }
+                    Lookup::DestinationRegister(v) => {
+                        ("destination_register", Some(format_register(*v)), true)
+                    }
+                    Lookup::SetId(v) => ("set_id", Some(v.to_string()), true),
+                    Lookup::Flags(v) => ("flags", Some(format!("0x{v:x}")), true),
+                    Lookup::Other(_) => ("unknown", None, false),
+                    _ => ("unknown", None, false),
+                };
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
+            }
+        }
+        Expressions::Meta(values) => {
+            for value in values {
+                let (field, text, recognized) = match value {
+                    Meta::Unspecified => ("unspecified", None, true),
+                    Meta::DestinationRegister(v) => {
+                        ("destination_register", Some(format_register(*v)), true)
+                    }
+                    Meta::Key(v) => (
+                        "key",
+                        Some(format!("{v:?}")),
+                        !matches!(v, MetaKey::Other(_)),
+                    ),
+                    Meta::SourceRegister(v) => ("source_register", Some(format_register(*v)), true),
+                    Meta::Other(_) => ("unknown", None, false),
+                    _ => ("unknown", None, false),
+                };
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
+            }
+        }
+        Expressions::Payload(values) => {
+            for value in values {
+                let (field, text, recognized) = match value {
+                    Payload::Unspecified => ("unspecified", None, true),
+                    Payload::DestinationRegister(v) => {
+                        ("destination_register", Some(format_register(*v)), true)
+                    }
+                    Payload::Base(v) => ("base", Some(v.to_string()), true),
+                    Payload::Offset(v) => ("offset", Some(v.to_string()), true),
+                    Payload::Len(v) => ("length", Some(v.to_string()), true),
+                    Payload::SourceRegister(v) => {
+                        ("source_register", Some(format_register(*v)), true)
+                    }
+                    Payload::CsumType(v) => (
+                        "checksum_type",
+                        Some(format!("{v:?}")),
+                        !matches!(
+                            v,
+                            netlink_packet_netfilter::nftables::ChecksumType::Other(_)
+                        ),
+                    ),
+                    Payload::CsumOffset(v) => ("checksum_offset", Some(v.to_string()), true),
+                    Payload::CsumFlags(v) => {
+                        ("checksum_flags", Some(format!("0x{:x}", v.bits())), true)
+                    }
+                    Payload::Other(_) => ("unknown", None, false),
+                    _ => ("unknown", None, false),
+                };
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
+            }
+        }
+        Expressions::Unknown(values) => {
+            for value in values {
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), "unknown", None, false);
+            }
+        }
+        Expressions::Other {
+            attributes: values, ..
+        } => {
+            for value in values {
+                projection_complete &=
+                    push_expr_attribute(&mut attributes, value.kind(), "unknown", None, false);
+            }
+        }
+        _ => {}
     }
+    ExpressionProjection {
+        name: bounded_name,
+        decoded: projection_complete && attributes.iter().all(|attribute| attribute.recognized),
+        attributes,
+    }
+}
+
+fn format_register(register: Register) -> String {
+    let id: u32 = register.into();
+    format!("{register:?} ({id})")
+}
+
+fn data_projection(
+    field: &'static str,
+    data: &DataAttribute,
+) -> (&'static str, Option<String>, bool) {
+    match data {
+        DataAttribute::Unspec => (field, Some("unspecified".into()), true),
+        DataAttribute::Value(bytes) => {
+            let shown = bytes
+                .iter()
+                .take(32)
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            let text = if bytes.len() > 32 {
+                format!("hex:{shown}…;len={}", bytes.len())
+            } else {
+                format!("hex:{shown}")
+            };
+            (field, Some(text), bytes.len() <= 32)
+        }
+        DataAttribute::Verdict(attributes) => (
+            field,
+            Some(format!("verdict_attributes={}", attributes.len())),
+            false,
+        ),
+        DataAttribute::Other(_) => (field, None, false),
+        _ => (field, None, false),
+    }
+}
+
+fn push_expr_attribute(
+    attributes: &mut Vec<ExpressionAttributeProjection>,
+    kind: u16,
+    field: &str,
+    value: Option<String>,
+    recognized: bool,
+) -> bool {
+    if attributes.len() >= MAX_EXPRESSION_ATTRIBUTES {
+        return false;
+    }
+    attributes.push(ExpressionAttributeProjection {
+        kind,
+        field: field.to_owned(),
+        value,
+        recognized,
+    });
+    true
+}
+
+fn bounded_text(value: &str, maximum: usize) -> (String, bool) {
+    let bounded: String = value.chars().take(maximum).collect();
+    let complete = bounded.len() == value.len();
+    (bounded, complete)
 }
 
 #[cfg(test)]
@@ -690,8 +944,80 @@ mod tests {
         assert_eq!(message.projection.table.as_deref(), Some("demo"));
         assert_eq!(message.projection.chain.as_deref(), Some("input"));
         assert_eq!(message.projection.expressions, ["meta"]);
+        assert_eq!(message.projection.expression_details.len(), 1);
+        assert_eq!(message.projection.expression_details[0].name, "meta");
+        assert!(message.projection.expression_details[0].decoded);
+        assert!(
+            !message.projection.expression_details[0]
+                .attributes
+                .is_empty()
+        );
         assert!(!message.projection.opaque);
         assert!(!message.projection.editable);
+    }
+
+    #[test]
+    fn typed_expression_projection_is_bounded_and_keeps_duplicates_in_order() {
+        let expression = Expressions::Cmp(vec![
+            Cmp::Op(Operator::Equal),
+            Cmp::Op(Operator::NotEqual),
+            Cmp::Data(DataAttribute::Value(vec![0x41; 40])),
+        ]);
+        let projection = project_expression("cmp".into(), &expression);
+
+        assert_eq!(projection.attributes.len(), 3);
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("Equal"));
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("NotEqual"));
+        assert_eq!(projection.attributes[0].kind, projection.attributes[1].kind);
+        assert!(projection.attributes[0].recognized);
+        assert!(projection.attributes[1].recognized);
+        assert!(!projection.attributes[2].recognized);
+        assert!(
+            projection.attributes[2]
+                .value
+                .as_deref()
+                .is_some_and(|value| value.len() < 80 && value.ends_with("len=40"))
+        );
+        assert!(!projection.decoded);
+    }
+
+    #[test]
+    fn typed_meta_payload_and_lookup_attributes_are_projected_without_wire_values() {
+        let meta = project_expression(
+            "meta".into(),
+            &Expressions::Meta(vec![Meta::Key(MetaKey::Iifname)]),
+        );
+        assert!(meta.decoded);
+        assert_eq!(meta.attributes[0].field, "key");
+        assert_eq!(meta.attributes[0].value.as_deref(), Some("Iifname"));
+
+        let lookup = project_expression(
+            "lookup".into(),
+            &Expressions::Lookup(vec![Lookup::Set("trusted".into())]),
+        );
+        assert!(lookup.decoded);
+        assert_eq!(lookup.attributes[0].value.as_deref(), Some("trusted"));
+
+        let payload = project_expression(
+            "payload".into(),
+            &Expressions::Payload(vec![Payload::Base(1), Payload::Offset(12), Payload::Len(2)]),
+        );
+        assert!(payload.decoded);
+        assert_eq!(payload.attributes.len(), 3);
+        assert_eq!(payload.attributes[1].value.as_deref(), Some("12"));
+    }
+
+    #[test]
+    fn expression_projection_caps_fields_and_marks_truncation() {
+        let oversized = Expressions::Cmp(vec![Cmp::Unspecified; MAX_EXPRESSION_ATTRIBUTES + 3]);
+        let projection = project_expression("cmp".into(), &oversized);
+        assert_eq!(projection.attributes.len(), MAX_EXPRESSION_ATTRIBUTES);
+        assert!(!projection.decoded);
+
+        let long_name = "x".repeat(MAX_EXPRESSION_NAME_CHARS + 1);
+        let projection = project_expression(long_name, &Expressions::Lookup(vec![]));
+        assert_eq!(projection.name.chars().count(), MAX_EXPRESSION_NAME_CHARS);
+        assert!(!projection.decoded);
     }
 
     #[test]
@@ -717,6 +1043,15 @@ mod tests {
         let snapshot = decode_datagram(UNKNOWN_EXPRESSION).unwrap();
         let projection = &snapshot.messages[0].projection;
         assert_eq!(projection.expressions, ["x_lsg_demo"]);
+        assert_eq!(projection.expression_details.len(), 1);
+        assert_eq!(projection.expression_details[0].name, "x_lsg_demo");
+        assert!(!projection.expression_details[0].decoded);
+        assert!(
+            projection.expression_details[0]
+                .attributes
+                .iter()
+                .all(|attribute| attribute.value.is_none() && !attribute.recognized)
+        );
         assert!(projection.opaque);
         assert!(!projection.editable);
         assert_eq!(snapshot.messages[0].original_frame, UNKNOWN_EXPRESSION);

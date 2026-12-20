@@ -34,9 +34,30 @@ pub struct FirewallRecord {
     /// Decimal text preserves the complete kernel u64 handle in JavaScript.
     pub handle: Option<String>,
     pub expressions: Vec<String>,
+    /// Bounded typed view of expression attributes. Unknown values are never
+    /// copied here; their exact bytes remain only in the agent's raw capture.
+    #[serde(default)]
+    pub expression_details: Vec<FirewallExpression>,
     /// Attribute type IDs are retained without exposing opaque raw values.
     pub attribute_kinds: Vec<u16>,
     pub opaque: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FirewallExpression {
+    pub name: String,
+    pub attributes: Vec<FirewallExpressionAttribute>,
+    /// False when any nested field is unknown, malformed for the projection,
+    /// or exceeds the presentation bound.
+    pub decoded: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FirewallExpressionAttribute {
+    pub kind: u16,
+    pub field: String,
+    pub value: Option<String>,
+    pub recognized: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

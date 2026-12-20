@@ -1847,7 +1847,16 @@ fn FirewallDiscoveryPage() -> impl IntoView {
                         <tbody>{move || data.get().map(|value| value.records.into_iter().map(|record| {
                             let location = format!("{} / {}", record.table.clone().unwrap_or_else(|| "—".into()), record.chain.clone().unwrap_or_else(|| "—".into()));
                             let identity = format!("{} / {}", record.name.clone().unwrap_or_else(|| "—".into()), record.handle.clone().unwrap_or_else(|| "—".into()));
-                            let expressions = if record.expressions.is_empty() { "—".to_owned() } else { record.expressions.join(", ") };
+                            let expressions = if record.expression_details.is_empty() {
+                                if record.expressions.is_empty() { "—".to_owned() } else { record.expressions.join(", ") }
+                            } else {
+                                record.expression_details.iter().map(|expression| {
+                                    let attributes = expression.attributes.iter().map(|attribute| {
+                                        format!("{}={}", attribute.field, attribute.value.as_deref().unwrap_or("opaque"))
+                                    }).collect::<Vec<_>>().join("; ");
+                                    format!("{}({}){}", expression.name, attributes, if expression.decoded { "" } else { " [OPAQUE]" })
+                                }).collect::<Vec<_>>().join(", ")
+                            };
                             let attrs = record.attribute_kinds.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
                             let projection = if record.opaque { "OPAQUE" } else { "typed" };
                             view! { <tr><td>{record.kind}</td><td>{record.family}<br/>{location}</td><td>{identity}</td><td>{expressions}</td><td class="monospace">{attrs}</td><td><span class="capability-state unavailable">{projection}</span></td></tr> }

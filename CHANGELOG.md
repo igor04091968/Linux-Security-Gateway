@@ -2,7 +2,10 @@
 
 ## Unreleased · LSG Release Program 1.0
 
-- Добавлен ограниченный LOCAL READ-ONLY `NETLINK_NETFILTER` discovery с фиксированными GET dump builders, общим raw datagram transport, typed IPC v6, Axum API и Leptos страницей Firewall Discovery.
+- Добавлена bounded typed-проекция полей nftables expressions `bitwise`, `cmp`, `immediate`, `lookup`, `meta` и `payload`; неизвестные поля остаются opaque без передачи raw values. Rules по-прежнему OPAQUE, пока связанная register/action семантика не реализована полностью.
+- IPC поднят до v7 для структурированных expression attributes. Явно включён Tokio `sync`, требующийся используемым агентом Semaphore при изолированной сборке.
+- Повторный полный CI прошёл на версии 0.3.7: 126 Rust-тестов, strict Clippy, release/WASM, package checks, Playwright/HTTPS; синтетический expression UI проверен на desktop/mobile. Release gate программы остаётся PARTIAL.
+- Добавлен ограниченный LOCAL READ-ONLY `NETLINK_NETFILTER` discovery с фиксированными GET dump builders, общим raw datagram transport, typed IPC, Axum API и Leptos страницей Firewall Discovery.
 - Исходный datagram сначала попадает в ограниченный TTL in-memory capture агента. Неподдержанные выражения и атрибуты видимы как OPAQUE/PARTIAL; raw bytes не передаются Web API.
 - Добавлен read-only IPv4/IPv6 conntrack путь через тот же raw datagram transport: фиксированные CT_GET dumps, tuples/NAT correlation, TCP state, marks, zones, pagination и Diagnostics UI. Источник отдельно выключен по умолчанию.
 - Полный local `scripts/ci.sh` прошёл; cargo audit оставил только разрешённую пометку `paste 1.0.15` (`RUSTSEC-2024-0436`). Runtime permission/oracle, FR-02 full semantics, FR-04–FR-10 и RC 1.0 ещё не закрыты.

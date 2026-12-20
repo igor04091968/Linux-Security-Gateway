@@ -8,7 +8,7 @@
 Linux NETLINK_NETFILTER / CT_GET dump
   → shared bounded raw datagram transport
   → lsg-agent (explicit conntrack read-only capability)
-  → typed IPC v6
+  → typed IPC v7
   → authenticated Axum API /network/conntrack
   → Leptos Diagnostics / Conntrack
 ```

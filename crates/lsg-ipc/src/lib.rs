@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const IPC_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -224,6 +224,10 @@ mod tests {
         ));
         assert!(matches!(
             decode_request(br#"{"protocol_version":1,"request_id":"x","command":"ping"}"#),
+            Err(IpcError::VersionMismatch)
+        ));
+        assert!(matches!(
+            decode_request(br#"{"protocol_version":6,"request_id":"x","command":"ping"}"#),
             Err(IpcError::VersionMismatch)
         ));
         assert!(matches!(

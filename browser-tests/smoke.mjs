@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -456,7 +457,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
-  await page.getByText('LSG 0.3.6', { exact: false }).waitFor();
+  await page.getByText('LSG 0.3.7', { exact: false }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');
@@ -566,6 +567,57 @@ try {
   assert.ok(Array.isArray(liveFirewallBody.statuses));
   assert.ok(Array.isArray(liveFirewallBody.records));
   assert.equal('raw_datagrams' in liveFirewallBody, false, 'raw Netlink bytes must not cross the API');
+  const nftRuntimeCycles = [];
+  for (let cycle = 1; cycle <= 10; cycle++) {
+    await liveRoutingPage.waitForTimeout(800);
+    const started = Date.now();
+    const response = await liveRoutingPage.request.get(
+      `${routingBase}/api/v1/firewall/discovery?kind=rule&limit=1&refresh=true`,
+      { timeout: 18000 },
+    );
+    assert.equal(response.status(), 200, `nftables read-only cycle ${cycle} must return a structured snapshot`);
+    const body = await response.json();
+    assert.equal(body.source, 'local_read_only_netlink_netfilter');
+    assert.ok(['complete', 'partial'].includes(body.state));
+    assert.equal('raw_datagrams' in body, false);
+    const rules = body.statuses.find(status => status.subsystem === 'rules');
+    assert.ok(rules, 'each nftables snapshot must report the rules dump status');
+    assert.equal(body.record_count, rules.record_count, 'API rule pagination count must match agent rule projection count');
+    nftRuntimeCycles.push({
+      cycle,
+      api_requests: 1,
+      api_records: body.record_count,
+      agent_records: rules.record_count,
+      status: rules.state,
+      duration_ms: Date.now() - started,
+    });
+  }
+  let nftOracleRuleCount = null;
+  let nftOracleAccess = 'unavailable';
+  try {
+    const oracleJson = execFileSync('/usr/sbin/nft', ['-j', 'list', 'ruleset'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      maxBuffer: 4 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const oracle = JSON.parse(oracleJson);
+    nftOracleRuleCount = oracle.nftables.filter(item => Object.hasOwn(item, 'rule')).length;
+    nftOracleAccess = 'readable';
+  } catch (error) {
+    // Oracle diagnostics are intentionally generic: do not expose rules or host data.
+    if (/permission denied|operation not permitted/i.test(String(error.stderr ?? ''))) {
+      nftOracleAccess = 'permission_denied';
+    }
+  }
+  const nftObservedCounts = [...new Set(nftRuntimeCycles.map(cycle => cycle.api_records))];
+  const nftRuntimeOracle = nftOracleRuleCount === null
+    ? nftOracleAccess
+    : (nftObservedCounts.length === 1 && nftObservedCounts[0] === nftOracleRuleCount ? 'match' : 'mismatch');
+  for (const cycle of nftRuntimeCycles) {
+    console.log(`NFT_RUNTIME cycle=${cycle.cycle} api_requests=${cycle.api_requests} api_records=${cycle.api_records} agent_records=${cycle.agent_records} rules_state=${cycle.status} duration_ms=${cycle.duration_ms}`);
+  }
+  console.log(`NFT_RUNTIME_SUMMARY cycles=10 stable_counts=${nftObservedCounts.length === 1} independent_oracle=${nftRuntimeOracle}`);
   const liveConntrack = await liveRoutingPage.request.get(`${routingBase}/api/v1/network/conntrack?limit=10`, { timeout: 18000 });
   assert.equal(liveConntrack.status(), 200);
   const liveConntrackBody = await liveConntrack.json();
@@ -603,6 +655,52 @@ try {
   assert.equal(demo.mode, 'demo');
   assert.equal(demo.rules.length, 14);
   assert.deepEqual(demo.chains.map(chain => demo.rules.filter(rule => rule.chain_key === chain.key).length), [8, 6]);
+
+  // Test-only synthetic API interception validates the typed nft expression
+  // DTO through Leptos without introducing discovery fallback in the app.
+  await page.route('**/api/v1/firewall/discovery*', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      snapshot_id: 'synthetic-nft-fixture',
+      captured_at: '2026-12-20T00:00:00Z',
+      source: 'synthetic_browser_fixture',
+      state: 'partial',
+      raw_capture_complete: true,
+      record_count: 1,
+      offset: 0,
+      limit: 50,
+      statuses: [{ subsystem: 'rules', state: 'partial', record_count: 1, error_code: 'opaque_attributes_or_expressions' }],
+      records: [{
+        source_order: 0,
+        kind: 'rule',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: 'input',
+        name: null,
+        handle: '9007199254740993',
+        expressions: ['meta', 'cmp'],
+        expression_details: [
+          { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
+          { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
+        ],
+        attribute_kinds: [1, 1],
+        opaque: true,
+      }],
+    }),
+  }));
+  await page.goto(`${demoBase}/firewall/discovery`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'Read-only Discovery' }).waitFor();
+  await page.getByText('meta(key=Iifname)', { exact: false }).waitFor();
+  await page.getByText('cmp(data=hex:fixture) [OPAQUE]', { exact: false }).waitFor();
+  await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
+  await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
+  await take(page, 'nftables-expression-synthetic-1440x900.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
+  await take(page, 'nftables-expression-synthetic-390x844.png');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.unroute('**/api/v1/firewall/discovery*');
 
   // Synthetic routing snapshots exercise API filters, family/table selection,
   // pagination, ECMP, opaque values and direct-link browser navigation.

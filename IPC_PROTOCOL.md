@@ -32,13 +32,13 @@ Original datagrams сохраняются в агенте до typed decode в �
 
 Команд для сетевой записи, shell или произвольных Netlink messages нет. Разрешённый nftables reader имеет закрытый enum только для перечисленных GET операций; conntrack имеет отдельный фиксированный GET builder. `NEW*`, `DEL*` и batch transaction в них отсутствуют.
 
-Пример запроса версии протокола 6:
+Пример запроса версии протокола 7:
 
 ```json
-{"protocol_version":6,"request_id":"lsg-ipc-1","command":"get_firewall_snapshot"}
+{"protocol_version":7,"request_id":"lsg-ipc-1","command":"get_firewall_snapshot"}
 ```
 
-Успешный interface discovery ответ содержит `status=discovery` и `AgentNetworkResponse`; routing — `status=routing` и `AgentRoutingResponse`; nftables — `status=firewall` и bounded `AgentFirewallResponse`; conntrack — `status=conntrack` и bounded `ConntrackSnapshot`. Ошибки транспорта используют фиксированный код; decode, permission, unsupported, timeout, interruption и overrun не превращаются в пустой полный снимок.
+Успешный interface discovery ответ содержит `status=discovery` и `AgentNetworkResponse`; routing — `status=routing` и `AgentRoutingResponse`; nftables — `status=firewall` и bounded `AgentFirewallResponse` с typed projection известных expression attributes; conntrack — `status=conntrack` и bounded `ConntrackSnapshot`. Сырые Netlink frames через IPC не передаются. Ошибки транспорта используют фиксированный код; decode, permission, unsupported, timeout, interruption и overrun не превращаются в пустой полный снимок.
 
 ## Ограничения и доказательства
 

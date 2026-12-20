@@ -14,7 +14,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use lsg_core::{AgentFirewallResponse, FirewallDataState, FirewallRecord, FirewallSubsystemStatus};
+use lsg_core::{
+    AgentFirewallResponse, FirewallDataState, FirewallExpression, FirewallExpressionAttribute,
+    FirewallRecord, FirewallSubsystemStatus,
+};
 use lsg_netfilter::{
     DecodedMessage, InventoryDump, build_inventory_request, build_set_elements_request,
     decode_dump_datagram,
@@ -38,6 +41,7 @@ const MAX_CAPTURE_BYTES_PER_SNAPSHOT: usize = 4 * 1024 * 1024;
 const MAX_CAPTURE_BYTES_TOTAL: usize = 16 * 1024 * 1024;
 const MAX_CAPTURE_SNAPSHOTS: usize = 16;
 const MAX_RECORDS: usize = 500;
+const MAX_EXPRESSION_ATTRIBUTE_PROJECTIONS_PER_DUMP: usize = 128;
 const MAX_SET_ELEMENT_DUMPS: usize = 10;
 const MAX_ATTRIBUTE_KINDS_PER_RECORD: usize = 64;
 const NFTABLES_SUBSYSTEM: u16 = 10;
@@ -379,12 +383,14 @@ fn collect_dump(
             let mut unprojected = 0_u64;
             let mut reached_limit = false;
             let mut opaque_records = 0_u64;
+            let mut expression_attribute_budget = MAX_EXPRESSION_ATTRIBUTE_PROJECTIONS_PER_DUMP;
             for message in messages {
                 if records.len() >= MAX_RECORDS {
                     reached_limit = true;
                     break;
                 }
-                if let Some((record, set)) = project_message(&message, records.len() as u64) {
+                if let Some((mut record, set)) = project_message(&message, records.len() as u64) {
+                    bound_expression_projection(&mut record, &mut expression_attribute_budget);
                     count += 1;
                     opaque_records += u64::from(record.opaque);
                     if let Some(set) = set {
@@ -427,6 +433,21 @@ fn collect_dump(
     }
 }
 
+fn bound_expression_projection(record: &mut FirewallRecord, remaining: &mut usize) {
+    for expression in &mut record.expression_details {
+        if expression.attributes.len() > *remaining {
+            expression.attributes.truncate(*remaining);
+            expression.decoded = false;
+            record.opaque = true;
+        }
+        *remaining = (*remaining).saturating_sub(expression.attributes.len());
+        if *remaining == 0 && expression.attributes.is_empty() {
+            expression.decoded = false;
+            record.opaque = true;
+        }
+    }
+}
+
 fn project_message(
     decoded: &DecodedMessage,
     source_order: u64,
@@ -444,6 +465,7 @@ fn project_message(
         name: None,
         handle: None,
         expressions: Vec::new(),
+        expression_details: Vec::new(),
         attribute_kinds: Vec::new(),
         opaque: false,
     };
@@ -497,8 +519,33 @@ fn project_message(
             record.chain = decoded.projection.chain.clone();
             record.handle = decoded.projection.handle.map(|handle| handle.to_string());
             record.expressions = decoded.projection.expressions.clone();
+            record.expression_details = decoded
+                .projection
+                .expression_details
+                .iter()
+                .take(16)
+                .map(|expression| FirewallExpression {
+                    name: expression.name.clone(),
+                    decoded: expression.decoded,
+                    attributes: expression
+                        .attributes
+                        .iter()
+                        .take(32)
+                        .map(|attribute| FirewallExpressionAttribute {
+                            kind: attribute.kind,
+                            field: attribute.field.clone(),
+                            value: attribute.value.clone(),
+                            recognized: attribute.recognized,
+                        })
+                        .collect(),
+                })
+                .collect();
             if record.expressions.len() > 16 {
                 record.expressions.truncate(16);
+                record.opaque = true;
+            }
+            if decoded.projection.expression_details.len() > 16 {
+                record.expression_details.truncate(16);
                 record.opaque = true;
             }
             for attribute in &value.attributes {
@@ -718,10 +765,47 @@ mod tests {
             name: None,
             handle: None,
             expressions: vec![],
+            expression_details: vec![],
             attribute_kinds: vec![1, 1],
             opaque: true,
         };
         assert_eq!(record.attribute_kinds, [1, 1]);
+        assert!(record.opaque);
+    }
+
+    #[test]
+    fn expression_detail_budget_is_bounded_and_marks_projection_partial() {
+        let mut record = FirewallRecord {
+            source_order: 0,
+            kind: "rule".into(),
+            family: "inet".into(),
+            table: Some("fixture".into()),
+            chain: Some("input".into()),
+            name: None,
+            handle: Some("9".into()),
+            expressions: vec!["fixture".into()],
+            expression_details: vec![FirewallExpression {
+                name: "fixture".into(),
+                attributes: (0..MAX_EXPRESSION_ATTRIBUTE_PROJECTIONS_PER_DUMP + 10)
+                    .map(|kind| FirewallExpressionAttribute {
+                        kind: kind as u16,
+                        field: "field".into(),
+                        value: Some("value".into()),
+                        recognized: true,
+                    })
+                    .collect(),
+                decoded: true,
+            }],
+            attribute_kinds: vec![],
+            opaque: false,
+        };
+        let mut remaining = MAX_EXPRESSION_ATTRIBUTE_PROJECTIONS_PER_DUMP;
+
+        bound_expression_projection(&mut record, &mut remaining);
+
+        assert_eq!(remaining, 0);
+        assert_eq!(record.expression_details[0].attributes.len(), 128);
+        assert!(!record.expression_details[0].decoded);
         assert!(record.opaque);
     }
 }
