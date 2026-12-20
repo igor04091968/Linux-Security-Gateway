@@ -14,7 +14,7 @@
 
 ## Verification
 
-Verification for version 0.3.8: 130 workspace tests passed; Rust and WASM strict Clippy, release and WASM builds, package validation and dependency audit completed. The browser and HTTPS suites passed after updating the version assertion and widening the configuration editor. `scripts/ci.sh` passed all checks in a previous 0.3.8 attempt up to the browser stage; the final aggregate rerun was terminated during API tests (SIGTERM), so the aggregate command is not claimed PASS. `cargo audit` reported only the existing unmaintained `paste 1.0.15` advisory; no known vulnerability was reported. Details and limits are in `CONFIGURATION_REVISION_IMPLEMENTATION.md`.
+Verification for version 0.3.8: `scripts/ci.sh` passed with 130 workspace tests, Rust and WASM strict Clippy, release and WASM builds, package validation, Playwright and HTTPS regression. `cargo audit` reported the existing unmaintained `paste 1.0.15` advisory and no known vulnerability. The local nftables runtime smoke was denied by the kernel for all 10 cycles; see `CONFIGURATION_REVISION_IMPLEMENTATION.md` for this boundary and remaining gaps.
 
 ## Release status: PARTIAL
 

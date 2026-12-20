@@ -7,7 +7,7 @@
 
 ## Baseline and drift
 
-The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD when this continuation resumed was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. No baseline reset was performed. Version 0.3.8 local desired-revision work was uncommitted at continuation and remains a separate increment in this working tree pending commit.
+The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD when this continuation resumed was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
@@ -33,7 +33,7 @@ Version 0.3.7 adds bounded typed projections for the decoder-supported nftables 
 
 ## Verification
 
-Current 0.3.8 component verification is recorded in [the revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md). The final aggregate `scripts/ci.sh` rerun was terminated with SIGTERM during the slow API test stage; therefore no aggregate CI PASS is claimed, even though component gates passed independently:
+Current 0.3.8 verification is recorded in [the revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md). The full `scripts/ci.sh` run passed:
 
 - Formatting and strict Clippy: PASS.
 - Workspace tests: 0.3.8 PASS, 130 Rust tests.
@@ -41,11 +41,11 @@ Current 0.3.8 component verification is recorded in [the revision implementation
 - Agent self-test: PASS; it reported `netlink_socket_opened=false` and `privileged_operations=false`.
 - Dependency boundary checks: PASS; API/WASM have no Netlink dependency and collectors use fixed read-only requests.
 - Playwright browser checks and HTTPS regression: PASS in the final browser-only run; desktop/mobile configuration revision evidence is in `docs/evidence/`.
-- Browser CI exercised the accepted route/conntrack paths and 10 sequential local nftables reads. All 10 nftables attempts returned structured `PermissionDenied` (zero readable rules; 28–40 ms); direct unprivileged `nft -j list ruleset` also returned `PermissionDenied`. The cycle counts were stable, but this does not validate data completeness; FR-02 runtime acceptance remains PARTIAL. No rule body or live network identity was persisted or logged.
+- Browser CI exercised the accepted route/conntrack paths and 10 sequential local nftables reads. All 10 nftables attempts returned structured `PermissionDenied`; the independent native `nft` oracle was also denied. These cycles do not qualify live nftables collection, so FR-02 runtime acceptance remains PARTIAL. No rule body or live network identity was persisted or logged.
 - Ubuntu 24.04 amd64 package assembly and service-file verification: PASS, without installation.
 - `cargo audit`: one allowed unmaintained-crate warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`); no vulnerability finding was reported.
 
-The prior 0.3.7 DEB, manifest, SBOM and checksums remain under `target/release-artifacts/0.3.7/`. A 0.3.8 package must be rebuilt from the committed source increment before its manifest can be treated as final. The package remains unsigned. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
+The 0.3.8 DEB, manifest, SPDX SBOM and SHA-256 sums are under `target/release-artifacts/0.3.8/`. The manifest records the exact source commit and clean-tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
 ## Release gate
 
