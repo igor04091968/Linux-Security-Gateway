@@ -4,9 +4,9 @@ use leptos::{ev, prelude::*, task::spawn_local};
 use lsg_core::{
     AgentNetworkResponse, CapabilityState, ConntrackPage, DiscoverySource, DiscoveryState,
     FirewallDataState, FirewallRecord, FirewallSubsystemStatus, HealthReport, InterfaceKind,
-    InterfaceState, NavigationCatalog, NetworkApiError, NetworkInterface, ReadinessReport,
-    RoutingDiagnostics, RoutingSubsystemStatus, RuleDataState, RuleRecord, RulesResponse, RunMode,
-    VersionReport,
+    InterfaceState, MonitoringSnapshot, NavigationCatalog, NetworkApiError, NetworkInterface,
+    ReadinessReport, RoutingDiagnostics, RoutingSubsystemStatus, RuleDataState, RuleRecord,
+    RulesResponse, RunMode, VersionReport,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use wasm_bindgen::JsCast;
@@ -460,7 +460,8 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
                                         {visible_pages.into_iter().map(|page| {
                                             let capability = capabilities.iter().find(|c| c.id == page.capability_id);
                                             let unavailable = capability.is_some_and(|c| c.state == CapabilityState::NotImplemented);
-                                            let suffix = if unavailable { " · NOT IMPLEMENTED" } else { "" };
+                                            let partial = capability.is_some_and(|c| c.state == CapabilityState::Partial);
+                                            let suffix = if unavailable { " · NOT IMPLEMENTED" } else if partial { " · PARTIAL" } else { "" };
                                             let title = capability.map(|c| c.note.clone()).unwrap_or_default();
                                             view! { <a href=page.path title=title>{page.label}{suffix}</a> }
                                         }).collect_view()}
@@ -492,6 +493,7 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
                 "/firewall/rules" => view! { <RulesPage/> }.into_any(),
                 "/firewall/discovery" => view! { <FirewallDiscoveryPage/> }.into_any(),
                 "/diagnostics/conntrack" => view! { <ConntrackDiagnosticsPage/> }.into_any(),
+                "/status/monitoring" => view! { <StatusMonitoringPage/> }.into_any(),
                 "/diagnostics/routes" => view! { <RoutingPage collection="routes" title="Routes"/> }.into_any(),
                 "/diagnostics/routing-tables" => view! { <RoutingPage collection="tables" title="Routing Tables"/> }.into_any(),
                 "/diagnostics/policy-routing" => view! { <RoutingPage collection="policy-rules" title="Policy Routing"/> }.into_any(),
@@ -536,6 +538,7 @@ fn has_page_permission(path: &str, permissions: &[String]) -> bool {
         | "/diagnostics/ndp"
         | "/diagnostics/nexthops" => Some("diagnostics.view"),
         "/diagnostics/conntrack" => Some("diagnostics.view"),
+        "/status/monitoring" => Some("diagnostics.view"),
         "/system/groups" => Some("roles.view"),
         "/status/authentication-logs" => Some("auth_logs.view"),
         "/status/audit-logs" => Some("audit.view"),
@@ -559,6 +562,7 @@ fn route_breadcrumb(path: &str) -> String {
         "/firewall/rules" => "Firewall / Rules".to_owned(),
         "/firewall/discovery" => "Firewall / Read-only Discovery".to_owned(),
         "/diagnostics/conntrack" => "Diagnostics / Conntrack".to_owned(),
+        "/status/monitoring" => "Status / Monitoring".to_owned(),
         "/system/user-manager" => "System / User Manager".to_owned(),
         "/system/groups" => "System / Groups / Roles".to_owned(),
         "/system/sessions" => "System / Sessions".to_owned(),
@@ -1234,9 +1238,11 @@ fn Dashboard(catalog: RwSignal<Option<NavigationCatalog>>) -> impl IntoView {
                 {move || catalog.get().map(|value| {
                     let modules: Vec<_> = value.capabilities.into_iter().filter(|c| c.module.is_some()).collect();
                     modules.into_iter().map(|capability| {
-                        let available = capability.state == CapabilityState::Implemented;
-                        let state_label = if available { "РЕАЛИЗОВАНО" } else { "NOT IMPLEMENTED" };
-                        let state_class = if available { "capability-state available" } else { "capability-state unavailable" };
+                        let (state_label, state_class) = match capability.state {
+                            CapabilityState::Implemented => ("РЕАЛИЗОВАНО", "capability-state available"),
+                            CapabilityState::Partial => ("PARTIAL", "capability-state unavailable"),
+                            CapabilityState::NotImplemented => ("NOT IMPLEMENTED", "capability-state unavailable"),
+                        };
                         view! { <article class="capability-row"><div><strong>{capability.label}</strong><p class="muted">{capability.note}</p></div><span class=state_class>{state_label}</span></article> }
                     }).collect_view()
                 })}
@@ -1724,6 +1730,71 @@ fn ConntrackDiagnosticsPage() -> impl IntoView {
                         }).collect_view())}</tbody>
                     </table></div>
                 </Show>
+            </Show>
+        </section>
+    }
+}
+
+#[component]
+fn StatusMonitoringPage() -> impl IntoView {
+    let snapshot = RwSignal::new(None::<MonitoringSnapshot>);
+    let loading = RwSignal::new(true);
+    let error = RwSignal::new(None::<String>);
+    let refresh = move || {
+        loading.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match get_json::<MonitoringSnapshot>("/api/v1/monitoring").await {
+                Ok(value) => snapshot.set(Some(value)),
+                Err(problem) => error.set(Some(problem)),
+            }
+            loading.set(false);
+        });
+    };
+    refresh();
+
+    view! {
+        <div class="page-heading">
+            <div><p class="eyebrow">"STATUS · MONITORING"</p><h1>"Monitoring"</h1></div>
+            <span class="page-status">"READ ONLY"</span>
+        </div>
+        <section class="panel rules-panel">
+            <div class="section-heading">
+                <div><h2>"Системные ресурсы и состояние collectors"</h2>
+                    <p class="muted">"Снимок локальных /proc counters. CPU показан накопительными ticks, не расчётным процентом."</p></div>
+                <button class="button secondary" disabled=move || loading.get() on:click=move |_| refresh()>"Обновить"</button>
+            </div>
+            <div class="notice info" role="status"><strong>"READ ONLY"</strong><span>"Сбор не меняет систему. Интерфейсные, routing, firewall и conntrack мониторинговые collectors пока не реализованы."</span></div>
+            <Show when=move || loading.get()><p role="status">"Получение локального snapshot…"</p></Show>
+            <Show when=move || error.get().is_some()>
+                <div class="notice error" role="alert"><strong>"Monitoring недоступен"</strong><span>{move || error.get().unwrap_or_default()}</span></div>
+            </Show>
+            <Show when=move || snapshot.get().is_some()>
+                <div class="routing-meta">
+                    <span>{move || snapshot.get().map(|value| format!("Статус: {:?}", value.state)).unwrap_or_default()}</span>
+                    <span>{move || snapshot.get().map(|value| format!("Источник: {}", value.source)).unwrap_or_default()}</span>
+                    <span>{move || snapshot.get().map(|value| format!("Unix ms: {}", value.captured_at_unix_ms)).unwrap_or_default()}</span>
+                </div>
+                <dl class="status-list monitoring-resources">
+                    <dt>"CPU total ticks"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.cpu_total_ticks).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"CPU idle ticks"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.cpu_idle_ticks).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"Memory total bytes"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.memory_total_bytes).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"Memory available bytes"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.memory_available_bytes).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"Load average 1 / 5 / 15 min × 1000"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.load_average_milli).map(|values| format!("{} / {} / {}", values[0], values[1], values[2])).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                    <dt>"Uptime milliseconds"</dt><dd>{move || snapshot.get().and_then(|value| value.resources.uptime_milliseconds).map(|value| value.to_string()).unwrap_or_else(|| "Нет данных".to_owned())}</dd>
+                </dl>
+                <h3>"Состояние collectors"</h3>
+                <div class="table-wrap" tabindex="0" aria-label="Состояние monitoring collectors; прокрутка внутри области">
+                    <table class="data-table">
+                        <thead><tr><th scope="col">"Collector"</th><th scope="col">"Status"</th><th scope="col">"Detail"</th></tr></thead>
+                        <tbody>{move || snapshot.get().map(|value| value.collectors.into_iter().map(|collector| {
+                            view! { <tr><td>{collector.collector}</td><td>{format!("{:?}", collector.state)}</td><td>{collector.detail_code}</td></tr> }
+                        }).collect_view())}</tbody>
+                    </table>
+                </div>
+                {move || snapshot.get().map(|value| (!value.warnings.is_empty()).then(|| view! {
+                    <p class="notice warning" role="status">"Ограничения: "{value.warnings.join(", ")}</p>
+                }))}
             </Show>
         </section>
     }

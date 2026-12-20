@@ -29,6 +29,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
 
 mod auth;
+mod monitoring;
 mod routing_api;
 
 use routing_api::{routing_collection, routing_route_detail};
@@ -248,6 +249,7 @@ fn app(state: AppState, root: PathBuf) -> Router {
         .route("/firewall/rules", get(firewall_rules))
         .route("/firewall/discovery", get(firewall_discovery))
         .route("/network/conntrack", get(conntrack_inventory))
+        .route("/monitoring", get(monitoring_snapshot))
         .route("/agent/{command}", get(agent_command))
         .route("/network/interfaces", get(network_interfaces))
         .route("/network/interfaces/{ifindex}", get(network_interface))
@@ -309,6 +311,44 @@ async fn ready() -> Json<ReadinessReport> {
 }
 async fn version() -> Json<VersionReport> {
     Json(VersionReport::api())
+}
+
+async fn monitoring_snapshot(
+    State(state): State<AppState>,
+    Extension(context): Extension<auth::AuthContext>,
+    Extension(meta): Extension<RequestMeta>,
+) -> Result<Json<lsg_core::MonitoringSnapshot>, Response> {
+    auth::authorize(
+        &state,
+        &context.principal,
+        &meta,
+        lsg_security::Permission::DiagnosticsView,
+        "monitoring.read",
+    )
+    .await?;
+    let snapshot = if state.config.mode == RunMode::Demo {
+        monitoring::demo()
+    } else {
+        monitoring::collect()
+    };
+    let outcome = match snapshot.state {
+        lsg_core::MonitoringState::Complete => "complete",
+        lsg_core::MonitoringState::Partial => "partial",
+        lsg_core::MonitoringState::Failed => "failed",
+    };
+    let _ = state
+        .security
+        .record_audit(
+            &meta.request_id,
+            Some(&context.principal),
+            &meta.source,
+            "monitoring.read",
+            "system_resource_snapshot",
+            outcome,
+            None,
+        )
+        .await;
+    Ok(Json(snapshot))
 }
 
 async fn capabilities(

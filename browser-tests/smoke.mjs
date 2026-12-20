@@ -423,7 +423,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
-  await page.getByText('LSG 0.3.3', { exact: false }).waitFor();
+  await page.getByText('LSG 0.3.4', { exact: false }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');
@@ -608,6 +608,17 @@ try {
   const demoConntrack = await demoConntrackResponse.json();
   assert.equal(demoConntrack.source, 'demo_synthetic');
   assert.equal(demoConntrack.items[0].tcp_state, 'established');
+  await page.goto(`${demoBase}/status/monitoring`, { waitUntil: 'domcontentloaded' });
+  await page.getByRole('heading', { level: 1, name: 'Monitoring' }).waitFor();
+  await page.locator('.monitoring-resources').waitFor();
+  assert.ok((await page.locator('.routing-meta').innerText()).includes('demo_synthetic'));
+  await take(page, 'monitoring-demo-1440x900.png');
+  await noHorizontalOverflow(page, 'monitoring 1440x900');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('.monitoring-resources').waitFor();
+  await take(page, 'monitoring-demo-390x844.png');
+  await noHorizontalOverflow(page, 'monitoring 390x844');
   await page.setViewportSize({ width: 1440, height: 900 });
   const conntrackUiResponse = page.waitForResponse(response => response.url().includes('/api/v1/network/conntrack'));
   await page.goto(`${demoBase}/diagnostics/conntrack`, { waitUntil: 'domcontentloaded' });

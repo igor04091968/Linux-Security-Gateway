@@ -149,6 +149,49 @@ async fn health_readiness_and_unknown_api_route_keep_their_contract() {
 }
 
 #[tokio::test]
+async fn monitoring_is_session_protected_and_marks_unimplemented_network_collectors() {
+    let (router, _, grant) = fixture(RunMode::Normal, Role::ReadOnly).await;
+    let anonymous = send(
+        &router,
+        Method::GET,
+        "/api/v1/monitoring",
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let response = send(
+        &router,
+        Method::GET,
+        "/api/v1/monitoring",
+        Some(&grant.token),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["source"], "local_procfs");
+    assert_eq!(body["state"], "partial");
+    assert_eq!(body["collectors"].as_array().unwrap().len(), 5);
+    assert!(
+        body["collectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|collector| {
+                collector["collector"] == "routing" && collector["state"] == "not_implemented"
+            })
+    );
+    assert_eq!(body.get("hostname"), None);
+    assert_eq!(body.get("raw_datagrams"), None);
+}
+
+#[tokio::test]
 async fn interface_discovery_is_authenticated_and_uses_network_permission() {
     let (router, _, _) = fixture(RunMode::Normal, Role::SuperAdmin).await;
     assert_eq!(

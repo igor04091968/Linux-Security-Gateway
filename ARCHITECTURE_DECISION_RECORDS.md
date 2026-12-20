@@ -136,3 +136,11 @@ Raw datagram capture формируется до typed decode и живёт то
 IPv4 и IPv6 conntrack запрашиваются двумя последовательными фиксированными `CT_GET` dump запросами по одному `NETLINK_NETFILTER` socket на dump. Запрос собирается из family и sequence внутри агента; API/IPC не передают message type, raw bytes, namespace или tuple filter. Используется существующий raw datagram transport и общий strict multipart/framing decoder с закрытым выбором subsystem. `NLMSG_DONE`, sender, sequence, interrupt, overrun, truncation, parse failure, timeout и byte/record caps проверяются до статуса Complete. Ошибка одной family сохраняет данные другой и даёт явно неполный статус.
 
 Неизвестные CT attributes видны как opaque type IDs без raw values в DTO. Оригинальные и reply tuples остаются связанными в одной записи, сохраняя NAT association. Функция выключена по умолчанию отдельно в агенте и API, является read-only и не отправляет probes. Семантическое содержимое неизвестных атрибутов не интерпретируется. Любая будущая операция записи требует отдельного решения и отдельного gate.
+
+## ADR-018 · Initial system monitoring reads bounded procfs counters
+
+**Статус:** принят для partial FR-04 increment 0.3.4.
+
+Initial resource metrics are read from four fixed procfs files (`/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`) using a per-file byte bound. Paths are constants; API clients cannot supply paths or commands. CPU is exposed as cumulative ticks because a single sample cannot reliably produce utilization. Missing/malformed fields stay absent and lower snapshot completeness. DEMO returns explicit synthetic values without opening procfs.
+
+This decision does not imply network telemetry: link, route, firewall counter, conntrack-statistics, drift and periodic collectors are not implemented. Their state is visible as `not_implemented`; complete FR-04 acceptance remains open. API access requires an authenticated `diagnostics.view` session and audits only the operation outcome, never metric values.

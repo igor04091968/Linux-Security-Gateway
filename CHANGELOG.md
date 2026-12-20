@@ -6,6 +6,12 @@
 - Исходный datagram сначала попадает в ограниченный TTL in-memory capture агента. Неподдержанные выражения и атрибуты видимы как OPAQUE/PARTIAL; raw bytes не передаются Web API.
 - Добавлен read-only IPv4/IPv6 conntrack путь через тот же raw datagram transport: фиксированные CT_GET dumps, tuples/NAT correlation, TCP state, marks, zones, pagination и Diagnostics UI. Источник отдельно выключен по умолчанию.
 - Полный local `scripts/ci.sh` прошёл; cargo audit оставил только разрешённую пометку `paste 1.0.15` (`RUSTSEC-2024-0436`). Runtime permission/oracle, FR-02 full semantics, FR-04–FR-10 и RC 1.0 ещё не закрыты.
+- Добавлен partial FR-04 `/proc` resource snapshot с bounded parsing, server-side DiagnosticsView и explicit synthetic DEMO; сетевые collectors/drift показываются как not implemented.
+
+## 0.3.4 · LSG Release Program increment
+
+- Добавлены authenticated local `/proc` counters и страница `Status → Monitoring`; CPU остаётся в ticks и не маскируется под utilization percentage.
+- Status snapshot и UI явно сохраняют `PARTIAL`, пока interface/routing/firewall/conntrack monitoring и drift detection отсутствуют.
 
 ## 0.3.3 · LSG Release Program increment
 

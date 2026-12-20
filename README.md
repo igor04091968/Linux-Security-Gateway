@@ -91,7 +91,7 @@ cargo +1.95.0 test --locked --workspace --exclude lsg-web
 cargo +1.95.0 tree --locked -d
 ```
 
-Скриншоты находятся в `docs/evidence/`: TASK-001/002, TASK-003.1 и synthetic demo страниц TASK-003.2. Результаты TASK-001, TASK-002 и TASK-003.2 сохранены в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
+Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03 и FR-04, а также disabled-source FR-02. Runtime-снимки не содержат реальную сетевую топологию. Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
 
 Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 
@@ -119,6 +119,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 | `GET /api/v1/network/routing/routes`, `/tables`, `/policy-rules`, `/neighbours`, `/nexthops` | сессия + `diagnostics.view` | Read-only IPv4/IPv6 routes, RPDB, ARP/NDP, nexthop; выключен по умолчанию; `offset`, `limit`, `q`, `family`, для routes также `table`, `interface`, `gateway`, `protocol`, `route_type`; `refresh=true` ограничен по частоте |
 | `GET /api/v1/network/routing/routes/{order}` | сессия + `diagnostics.view` | Typed детали route по порядку внутри снимка |
 | `GET /api/v1/firewall/discovery` | сессия + `diagnostics.view` | Постраничный read-only nftables inventory; `offset`, `limit`, `q`, `kind`, `refresh`; источник отключён по умолчанию |
+| `GET /api/v1/monitoring` | сессия + `diagnostics.view` | Partial read-only `/proc` resource snapshot; сетевые collectors и drift не реализованы |
 | неизвестный `/api/v1/*` | — | JSON 404 |
 
 Подробности сессий изложены в [AUTHENTICATION_FLOW.md](AUTHENTICATION_FLOW.md); формат локального IPC — в [IPC_PROTOCOL.md](IPC_PROTOCOL.md).

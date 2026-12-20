@@ -32,6 +32,8 @@
 
 Состояние FR-03 на 2026-12-20: добавлен bounded IPv4/IPv6 `CT_GET` read-only collector с tuples, NAT association, conntrack status/TCP state, timeout, mark, zone, API RBAC/audit/pagination и UI. Gate остаётся **PARTIAL**: нет доказательства непривилегированного runtime чтения на целевом ядре, независимого native oracle, полной compatibility/negative/failure-injection матрицы и полного browser CI. См. [CONNTRACK_DISCOVERY.md](CONNTRACK_DISCOVERY.md).
 
+Состояние FR-04 на 2026-12-20: доступен ограниченный authenticated `/proc` snapshot ресурсов и read-only Status UI. Это **PARTIAL** и не заявляет периодический мониторинг или drift detection. Link/routing/firewall/conntrack collectors, metrics integration, refresh policy и failure-injection ещё не реализованы. См. [MONITORING.md](MONITORING.md).
+
 ## Будущие проверки продукта
 
 Матрица ОС должна содержать точный релиз Debian/Ubuntu, архитектуру, ядро, systemd, версии модулей и конфигурации конфликтующих менеджеров. Базовый стенд содержит установку с обычным пользователем, отдельную локальную консоль и ранее рабочий admin path. Для сетевых тестов нужны два WAN, LAN, management network, VLAN trunk, v4-only, v6-only и dual-stack клиенты. Трафик проверяется независимым наблюдателем с обеих сторон. Условия и пределы записываются для каждого запуска; отсутствующий результат не считается успехом.

@@ -1,6 +1,6 @@
 # Roadmap до standalone Linux-шлюза
 
-Статус на 20 декабря 2026 года: TASK-000 принят по документальному baseline владельца; точная идентичность pfSense CE 2.9.2 не заявляется, D12/O16 открыты. TASK-001/002 завершили локальный foundation; исторический TASK-003.1 остаётся **PARTIAL**. TASK-003.1.1 подтвердил интерфейсный raw-first discovery на десяти циклах, а TASK-003.2 прошёл локальный read-only gate. LSG Release Program добавил неполный nftables discovery и conntrack inventory; оба остаются PARTIAL до runtime/semantic verification. FR-04–FR-10 ещё не закрыты. Production/privileged runtime и любая фактическая запись остаются отдельными gates.
+Статус на 20 декабря 2026 года: TASK-000 принят по документальному baseline владельца; точная идентичность pfSense CE 2.9.2 не заявляется, D12/O16 открыты. TASK-001/002 завершили локальный foundation; исторический TASK-003.1 остаётся **PARTIAL**. TASK-003.1.1 подтвердил интерфейсный raw-first discovery на десяти циклах, а TASK-003.2 прошёл локальный read-only gate. LSG Release Program добавил неполные nftables/conntrack discovery и локальную `/proc` system telemetry; FR-02–FR-04 остаются PARTIAL. FR-05–FR-10 ещё не закрыты. Production/privileged runtime и любая фактическая запись остаются отдельными gates.
 
 |Этап|Результат|Условие выхода|
 |---|---|---|
@@ -12,7 +12,7 @@
 |2.2 · Read-only routes, RPDB и neighbours (TASK-003.2)|IPv4/IPv6 routes и tables, policy rules, ARP/NDP, multipath/nexthop inventory, API/IPC/UI в локальном read-only режиме|**PASS локального TASK-003.2 gate**: 84 Rust-теста, полный `scripts/ci.sh`, HTTPS/Playwright, десять runtime cycles с `iproute2` oracle; см. [отчёт](TASK-003.2_IMPLEMENTATION_REPORT.md). Это не означает поддержки всех ядер, атомарного snapshot или права менять сеть|
 |2.3 · Native nftables discovery (FR-02)|Read-only GET dumps для tables/chains/rules/sets/elements/objects/flowtables через shared raw transport, IPC v6, API/UI|**PARTIAL**: strict bounded frame path/UI есть; полный expression/NAT/counter/set semantics, независимый oracle и runtime corpus не закрыты. См. [FIREWALL_DISCOVERY.md](FIREWALL_DISCOVERY.md)|
 |2.4 · Conntrack (FR-03)|IPv4/IPv6 CT_GET dump, original/reply tuples, NAT/status/TCP state, API/UI|**PARTIAL implementation**: typed collector, IPC v6, auth/audit/pagination and synthetic/browser tests; current unprivileged kernel read permission and compatibility matrix are not yet established. См. [CONNTRACK_DISCOVERY.md](CONNTRACK_DISCOVERY.md)|
-|2.5 · Monitoring (FR-04)|Collectors, structured health/metrics, drift|NOT STARTED|
+|2.5 · Monitoring (FR-04)|Ограниченный `/proc` resource snapshot, server-side permission, status page|**PARTIAL**: route/firewall/link/conntrack collectors, periodic refresh, metrics endpoint и drift detection не реализованы; см. [MONITORING.md](MONITORING.md)|
 |2.6 · Configuration Engine (FR-05)|Running/candidate, revisions, validation, diff, dependencies, audit|NOT STARTED|
 |2.7 · Configuration management and safe apply (FR-06/07)|Owned objects, transactions, rollback, watchdog|NOT STARTED; actual system writes remain separately gated|
 |2.8 · Standalone release and UI completion (FR-08/09/10)|DEB/systemd packaging, guides, SBOM, performance/security/compatibility gates|IN PROGRESS only for documented UI read-only pages; release packaging not implemented|

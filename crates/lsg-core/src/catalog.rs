@@ -9,6 +9,7 @@ type MenuSectionDefinition = (&'static str, &'static str, &'static [MenuPageDefi
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CapabilityState {
     Implemented,
+    Partial,
     NotImplemented,
 }
 
@@ -129,6 +130,7 @@ impl NavigationCatalog {
                     ("audit-logs", "Audit Logs", "/status/audit-logs", "MENU-052"),
                     ("interfaces", "Interfaces", "/status/interfaces", "MENU-049"),
                     ("services", "Services", "/status/services", "MENU-050"),
+                    ("monitoring", "Monitoring", "/status/monitoring", "FR-04"),
                 ],
             ),
             (
@@ -186,6 +188,7 @@ impl NavigationCatalog {
                         path: (*path).to_owned(),
                         capability_id: match *path {
                             "/status/system" => "status.system",
+                            "/status/monitoring" => "status.monitoring",
                             "/help/about" => "help.about",
                             "/system/general" => "system.general",
                             "/system/user-manager" => "system.users",
@@ -230,6 +233,13 @@ impl NavigationCatalog {
                 state: CapabilityState::Implemented,
                 module: None,
                 note: "Shows API health, readiness, and version endpoints.".to_owned(),
+            },
+            Capability {
+                id: "status.monitoring".to_owned(),
+                label: "System resource monitoring".to_owned(),
+                state: CapabilityState::Partial,
+                module: Some("monitoring".to_owned()),
+                note: "Read-only /proc metrics are available; network drift and interface, routing, firewall and conntrack collectors are not implemented.".to_owned(),
             },
             Capability {
                 id: "help.about".to_owned(),
@@ -385,5 +395,13 @@ mod tests {
         let discovery = catalog.capability("network.interfaces").unwrap();
         assert_eq!(discovery.state, CapabilityState::Implemented);
         assert!(discovery.note.contains("явно запущенный агент"));
+    }
+
+    #[test]
+    fn monitoring_is_not_mislabeled_as_complete() {
+        let catalog = NavigationCatalog::current(RunMode::Normal);
+        let monitoring = catalog.capability("status.monitoring").unwrap();
+        assert_eq!(monitoring.state, CapabilityState::Partial);
+        assert!(monitoring.note.contains("drift"));
     }
 }

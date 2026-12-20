@@ -6,6 +6,7 @@ mod catalog;
 mod conntrack;
 mod firewall;
 mod health;
+mod monitoring;
 mod network;
 mod routing;
 mod rules;
@@ -19,6 +20,9 @@ pub use firewall::{
     AgentFirewallResponse, FirewallDataState, FirewallRecord, FirewallSubsystemStatus,
 };
 pub use health::{HealthReport, ReadinessReport};
+pub use monitoring::{
+    CollectorHealth, CollectorState, MonitoringSnapshot, MonitoringState, SystemResources,
+};
 pub use network::{
     AgentNetworkResponse, DiscoveryCapability, DiscoveryDiagnostics, DiscoveryErrorInfo,
     DiscoverySource, DiscoveryState, InterfaceAddress, InterfaceKind, InterfaceState,
