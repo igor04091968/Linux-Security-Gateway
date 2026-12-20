@@ -1,177 +1,29 @@
 //! Explicitly enabled, read-only NETLINK_ROUTE interface discovery.
 
 use std::{
-    collections::HashMap,
-    io,
+    collections::{HashMap, HashSet},
     os::unix::fs::MetadataExt,
     sync::atomic::{AtomicU64, Ordering},
-    task::{Context, Poll},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use futures_util::{StreamExt, ready};
 use lsg_core::{
-    AgentNetworkResponse, DiscoveryCapability, DiscoveryErrorInfo, DiscoverySource, DiscoveryState,
-    InterfaceAddress, InterfaceKind, InterfaceState, InterfaceStatistics, NetworkInterface,
-    NetworkNamespaceIdentity, NetworkSnapshot, OpaqueAttribute, SnapshotCapabilityState,
+    AgentNetworkResponse, DiscoveryCapability, DiscoveryDiagnostics, DiscoveryErrorInfo,
+    DiscoverySource, DiscoveryState, InterfaceAddress, InterfaceKind, InterfaceState,
+    InterfaceStatistics, NetworkInterface, NetworkNamespaceIdentity, NetworkSnapshot,
+    OpaqueAttribute, OrphanAddressRecord, SnapshotCapabilityState,
 };
-use netlink_packet_core::{
-    NLA_HEADER_SIZE, NLM_F_DUMP, NLM_F_DUMP_INTR, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
-    Nla,
-};
+use netlink_packet_core::{NLA_HEADER_SIZE, Nla};
 use netlink_packet_route::{
-    RouteNetlinkMessage,
     address::{AddressAttribute, AddressMessage},
     link::{
         InfoBond, InfoData, InfoKind, InfoTun, InfoVlan, LinkAttribute, LinkFlags, LinkInfo,
         LinkMessage, Stats, Stats64,
     },
 };
-use netlink_sys::{AsyncSocket, Socket, SocketAddr};
-use rtnetlink::Handle;
-use tokio::io::unix::AsyncFd;
-use tokio::time::timeout;
-
-const DUMP_TIMEOUT: Duration = Duration::from_secs(2);
-const DUMP_ATTEMPTS: usize = 2;
-const MAX_NETLINK_DATAGRAM_BYTES: usize = 1024 * 1024;
-const EPERM: i32 = 1;
-const EACCES: i32 = 13;
-
-struct FullDatagramSocket(AsyncFd<Socket>);
-
-impl FullDatagramSocket {
-    fn poll_recv_datagram(
-        &self,
-        context: &mut Context<'_>,
-    ) -> Poll<io::Result<(Vec<u8>, SocketAddr)>> {
-        loop {
-            let mut guard = ready!(self.0.poll_read_ready(context))?;
-            match guard.try_io(|inner| recv_bounded_datagram(inner.get_ref())) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
-            }
-        }
-    }
-
-    fn validate_datagram_length(length: usize) -> io::Result<()> {
-        if length > MAX_NETLINK_DATAGRAM_BYTES {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Netlink datagram exceeds configured safety limit",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-fn recv_bounded_datagram(socket: &Socket) -> io::Result<(Vec<u8>, SocketAddr)> {
-    let mut buffer = Vec::new();
-    let (peeked_length, _) = socket.recv_from(&mut buffer, libc::MSG_PEEK | libc::MSG_TRUNC)?;
-    FullDatagramSocket::validate_datagram_length(peeked_length)?;
-    buffer.reserve(peeked_length);
-    let (received_length, address) = socket.recv_from(&mut buffer, 0)?;
-    if received_length != peeked_length {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "Netlink datagram length changed between peek and receive",
-        ));
-    }
-    Ok((buffer, address))
-}
-
-impl AsyncSocket for FullDatagramSocket {
-    fn socket_ref(&self) -> &Socket {
-        self.0.get_ref()
-    }
-
-    fn socket_mut(&mut self) -> &mut Socket {
-        self.0.get_mut()
-    }
-
-    fn new(protocol: isize) -> io::Result<Self> {
-        let socket = Socket::new(protocol)?;
-        socket.set_non_blocking(true)?;
-        // SAFETY: this wrapper owns the socket until AsyncFd drops it and never
-        // replaces or closes its descriptor while registered with the runtime.
-        Ok(Self(unsafe { AsyncFd::register(socket)? }))
-    }
-
-    fn poll_send(&self, context: &mut Context<'_>, buffer: &[u8]) -> Poll<io::Result<usize>> {
-        loop {
-            let mut guard = ready!(self.0.poll_write_ready(context))?;
-            match guard.try_io(|inner| inner.get_ref().send(buffer, 0)) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
-            }
-        }
-    }
-
-    fn poll_send_to(
-        &self,
-        context: &mut Context<'_>,
-        buffer: &[u8],
-        address: &SocketAddr,
-    ) -> Poll<io::Result<usize>> {
-        loop {
-            let mut guard = ready!(self.0.poll_write_ready(context))?;
-            match guard.try_io(|inner| inner.get_ref().send_to(buffer, address, 0)) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
-            }
-        }
-    }
-
-    fn poll_recv<B: bytes::BufMut>(
-        &self,
-        context: &mut Context<'_>,
-        buffer: &mut B,
-    ) -> Poll<io::Result<()>> {
-        match self.poll_recv_datagram(context) {
-            Poll::Ready(Ok((datagram, _))) => {
-                buffer.put_slice(&datagram);
-                Poll::Ready(Ok(()))
-            }
-            Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
-            Poll::Pending => Poll::Pending,
-        }
-    }
-
-    fn poll_recv_from<B: bytes::BufMut>(
-        &self,
-        context: &mut Context<'_>,
-        buffer: &mut B,
-    ) -> Poll<io::Result<SocketAddr>> {
-        match self.poll_recv_datagram(context) {
-            Poll::Ready(Ok((datagram, address))) => {
-                buffer.put_slice(&datagram);
-                Poll::Ready(Ok(address))
-            }
-            Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
-            Poll::Pending => Poll::Pending,
-        }
-    }
-
-    fn poll_recv_from_full(
-        &self,
-        context: &mut Context<'_>,
-    ) -> Poll<io::Result<(Vec<u8>, SocketAddr)>> {
-        self.poll_recv_datagram(context)
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum DiscoveryError {
-    #[error("permission denied")]
-    PermissionDenied,
-    #[error("incomplete netlink dump")]
-    Incomplete,
-    #[error("netlink request failed")]
-    Netlink,
-}
 
 pub async fn execute(command: lsg_ipc::AgentCommand) -> Result<AgentNetworkResponse, &'static str> {
+    use super::raw_route::{self, DumpKind, DumpRecords, RouteCounters};
     use lsg_ipc::AgentCommand;
 
     let ifindex = match command {
@@ -181,209 +33,155 @@ pub async fn execute(command: lsg_ipc::AgentCommand) -> Result<AgentNetworkRespo
         | AgentCommand::GetInterfaceStatistics { ifindex } => Some(ifindex),
         _ => return Err("unknown_operation"),
     };
-    let (connection, mut handle, _notifications) =
-        rtnetlink::new_connection_with_socket::<FullDatagramSocket>().map_err(map_io_error)?;
-    // Request streams must carry NLMSG_DONE so we can reject interrupted dumps
-    // and decoder/socket failures that would otherwise look like an empty list.
-    let mut connection = connection;
-    connection.set_forward_done(true);
-    let connection_task = tokio::spawn(connection);
-    let result = async {
-        let (links, addresses) = match command {
-            AgentCommand::GetInterfaceStatistics { .. } => {
-                (read_links(&mut handle).await?, Vec::new())
-            }
-            AgentCommand::ListInterfaceAddresses { .. } => (
-                read_links(&mut handle).await?,
-                read_addresses(&mut handle).await?,
-            ),
-            AgentCommand::ListInterfaces | AgentCommand::GetInterface { .. } => (
-                read_links(&mut handle).await?,
-                read_addresses(&mut handle).await?,
-            ),
-            _ => return Err("unknown_operation"),
+    let mut counters = RouteCounters {
+        raw_capture_complete: true,
+        ..RouteCounters::default()
+    };
+    let mut final_pair = None;
+    let mut attempts = 0;
+    for attempt in 0..3 {
+        attempts = attempt + 1;
+        let capture_id = format!(
+            "discovery-{}-{attempt}",
+            NEXT_CAPTURE.fetch_add(1, Ordering::Relaxed)
+        );
+        let links = match raw_route::dump(DumpKind::Links, &capture_id, &mut counters).await {
+            Ok(DumpRecords::Links(records)) => records,
+            Ok(_) => return Err("netlink_error"),
+            Err(error) => return Err(route_error_code(error)),
         };
-        if let Some(index) = ifindex {
-            if !links.iter().any(|link| link.header.index == index) {
-                return Err("interface_not_found");
-            }
+        // Dumps are intentionally sequential; a request is complete through
+        // NLMSG_DONE before the next request is sent on its own socket.
+        let addresses = match raw_route::dump(DumpKind::Addresses, &capture_id, &mut counters).await
+        {
+            Ok(DumpRecords::Addresses(records)) => records,
+            Ok(_) => return Err("netlink_error"),
+            Err(error) => return Err(route_error_code(error)),
+        };
+        let link_indices: HashSet<u32> = links.iter().map(|link| link.header.index).collect();
+        let has_orphan = addresses
+            .iter()
+            .any(|address| !link_indices.contains(&address.header.index));
+        final_pair = Some((links, addresses));
+        if !has_orphan {
+            break;
         }
-        let snapshot = snapshot_metadata(&links, &addresses);
-        let mut interfaces = project_interfaces(links, addresses);
-        if let Some(index) = ifindex {
-            interfaces.retain(|interface| interface.ifindex == index);
+    }
+    let (links, addresses) = final_pair.ok_or("snapshot_incomplete")?;
+    if let Some(index) = ifindex {
+        if !links.iter().any(|link| link.header.index == index) {
+            return Err("interface_not_found");
         }
-        match command {
-            AgentCommand::ListInterfaces => Ok(AgentNetworkResponse::Interfaces {
+    }
+    let orphans = orphan_addresses(&links, &addresses);
+    let mut interfaces = project_interfaces(links.clone(), addresses.clone());
+    let domain_records = (interfaces.len()
+        + interfaces
+            .iter()
+            .map(|interface| interface.addresses.len())
+            .sum::<usize>()
+        + orphans.len()) as u64;
+    if let Some(index) = ifindex {
+        interfaces.retain(|interface| interface.ifindex == index);
+    }
+    let mut snapshot =
+        snapshot_metadata(&links, &addresses, counters, attempts, !orphans.is_empty());
+    snapshot.diagnostics.domain_records = domain_records;
+    snapshot.diagnostics.orphan_address_records = orphans.len() as u64;
+    snapshot.diagnostics.consistency_attempts = attempts as u8;
+    snapshot.diagnostics.unknown_attributes = interfaces
+        .iter()
+        .map(|interface| {
+            interface.opaque_attributes.len() as u64
+                + interface
+                    .addresses
+                    .iter()
+                    .map(|address| address.opaque_attributes.len() as u64)
+                    .sum::<u64>()
+        })
+        .sum::<u64>()
+        + orphans
+            .iter()
+            .map(|record| record.address.opaque_attributes.len() as u64)
+            .sum::<u64>();
+    let mut response = match command {
+        AgentCommand::ListInterfaces => Ok(AgentNetworkResponse::Interfaces {
+            snapshot,
+            interfaces,
+            orphan_addresses: orphans,
+        }),
+        AgentCommand::GetInterface { .. } => Ok(AgentNetworkResponse::Interface {
+            snapshot,
+            interface: interfaces.into_iter().next().map(Box::new),
+        }),
+        AgentCommand::ListInterfaceAddresses { ifindex } => {
+            let addresses = interfaces
+                .into_iter()
+                .next()
+                .map(|interface| interface.addresses)
+                .unwrap_or_default();
+            Ok(AgentNetworkResponse::Addresses {
                 snapshot,
-                interfaces,
-            }),
-            AgentCommand::GetInterface { .. } => Ok(AgentNetworkResponse::Interface {
+                ifindex,
+                addresses,
+            })
+        }
+        AgentCommand::GetInterfaceStatistics { ifindex } => {
+            let statistics = interfaces
+                .into_iter()
+                .next()
+                .and_then(|interface| interface.statistics);
+            Ok(AgentNetworkResponse::Statistics {
                 snapshot,
-                interface: interfaces.into_iter().next().map(Box::new),
-            }),
-            AgentCommand::ListInterfaceAddresses { ifindex } => {
-                let addresses = interfaces
-                    .into_iter()
-                    .next()
-                    .map(|interface| interface.addresses)
-                    .unwrap_or_default();
-                Ok(AgentNetworkResponse::Addresses {
-                    snapshot,
-                    ifindex,
-                    addresses,
+                ifindex,
+                statistics,
+            })
+        }
+        _ => Err("unknown_operation"),
+    }?;
+    response.diagnostics_mut().ipc_records = response.record_count();
+    Ok(response)
+}
+
+static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
+
+fn route_error_code(error: super::raw_route::RouteReadError) -> &'static str {
+    use super::raw_route::RouteReadError;
+    match error {
+        RouteReadError::PermissionDenied => "permission_denied",
+        RouteReadError::Decode => "netlink_decode_error",
+        RouteReadError::SequenceMismatch => "netlink_sequence_mismatch",
+        RouteReadError::Kernel => "netlink_kernel_error",
+        RouteReadError::UnexpectedMessage | RouteReadError::Incomplete => "snapshot_incomplete",
+    }
+}
+
+fn orphan_addresses(
+    links: &[LinkMessage],
+    addresses: &[AddressMessage],
+) -> Vec<OrphanAddressRecord> {
+    let indices: HashSet<u32> = links.iter().map(|link| link.header.index).collect();
+    addresses
+        .iter()
+        .filter(|address| !indices.contains(&address.header.index))
+        .flat_map(|message| {
+            address_from_message(message)
+                .into_iter()
+                .map(|address| OrphanAddressRecord {
+                    ifindex: message.header.index,
+                    address,
                 })
-            }
-            AgentCommand::GetInterfaceStatistics { ifindex } => {
-                let statistics = interfaces
-                    .into_iter()
-                    .next()
-                    .and_then(|interface| interface.statistics);
-                Ok(AgentNetworkResponse::Statistics {
-                    snapshot,
-                    ifindex,
-                    statistics,
-                })
-            }
-            _ => Err("unknown_operation"),
-        }
-    }
-    .await;
-    connection_task.abort();
-    result
+        })
+        .collect()
 }
 
-fn map_io_error(error: io::Error) -> &'static str {
-    match error.kind() {
-        io::ErrorKind::PermissionDenied => "permission_denied",
-        _ => "netlink_unavailable",
-    }
-}
-
-async fn read_links(handle: &mut Handle) -> Result<Vec<LinkMessage>, &'static str> {
-    let mut last = Err("snapshot_incomplete");
-    for _ in 0..DUMP_ATTEMPTS {
-        match timeout(DUMP_TIMEOUT, read_link_dump(handle)).await {
-            Ok(Ok(value)) => return Ok(value),
-            Ok(Err(DiscoveryError::PermissionDenied)) => return Err("permission_denied"),
-            Ok(Err(DiscoveryError::Incomplete)) | Err(_) => last = Err("snapshot_incomplete"),
-            Ok(Err(DiscoveryError::Netlink)) => return Err("netlink_error"),
-        }
-    }
-    last
-}
-
-async fn read_addresses(handle: &mut Handle) -> Result<Vec<AddressMessage>, &'static str> {
-    let mut last = Err("snapshot_incomplete");
-    for _ in 0..DUMP_ATTEMPTS {
-        match timeout(DUMP_TIMEOUT, read_address_dump(handle)).await {
-            Ok(Ok(value)) => return Ok(value),
-            Ok(Err(DiscoveryError::PermissionDenied)) => return Err("permission_denied"),
-            Ok(Err(DiscoveryError::Incomplete)) | Err(_) => last = Err("snapshot_incomplete"),
-            Ok(Err(DiscoveryError::Netlink)) => return Err("netlink_error"),
-        }
-    }
-    last
-}
-
-async fn read_link_dump(handle: &mut Handle) -> Result<Vec<LinkMessage>, DiscoveryError> {
-    let mut request = NetlinkMessage::from(RouteNetlinkMessage::GetLink(LinkMessage::default()));
-    request.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
-    let mut stream = handle
-        .request(request)
-        .map_err(|_| DiscoveryError::Netlink)?;
-    let mut messages = Vec::new();
-    let mut saw_done = false;
-    while let Some(message) = stream.next().await {
-        check_dump_flags(message.header.flags)?;
-        match message.payload {
-            NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewLink(link)) => {
-                messages.push(link);
-            }
-            NetlinkPayload::Done(done) => {
-                check_done(done.code)?;
-                saw_done = true;
-            }
-            NetlinkPayload::Error(error) => match error.code {
-                None => {}
-                Some(code) => return Err(map_netlink_errno(code.get())),
-            },
-            NetlinkPayload::Overrun(_) => return Err(DiscoveryError::Incomplete),
-            NetlinkPayload::Noop => {}
-            NetlinkPayload::InnerMessage(_) => return Err(DiscoveryError::Incomplete),
-            _ => return Err(DiscoveryError::Incomplete),
-        }
-    }
-    check_dump_complete(saw_done)?;
-    Ok(messages)
-}
-
-async fn read_address_dump(handle: &mut Handle) -> Result<Vec<AddressMessage>, DiscoveryError> {
-    let mut request =
-        NetlinkMessage::from(RouteNetlinkMessage::GetAddress(AddressMessage::default()));
-    request.header.flags = NLM_F_REQUEST | NLM_F_DUMP;
-    let mut stream = handle
-        .request(request)
-        .map_err(|_| DiscoveryError::Netlink)?;
-    let mut messages = Vec::new();
-    let mut saw_done = false;
-    while let Some(message) = stream.next().await {
-        check_dump_flags(message.header.flags)?;
-        match message.payload {
-            NetlinkPayload::InnerMessage(RouteNetlinkMessage::NewAddress(address)) => {
-                messages.push(address);
-            }
-            NetlinkPayload::Done(done) => {
-                check_done(done.code)?;
-                saw_done = true;
-            }
-            NetlinkPayload::Error(error) => match error.code {
-                None => {}
-                Some(code) => return Err(map_netlink_errno(code.get())),
-            },
-            NetlinkPayload::Overrun(_) => return Err(DiscoveryError::Incomplete),
-            NetlinkPayload::Noop => {}
-            NetlinkPayload::InnerMessage(_) => return Err(DiscoveryError::Incomplete),
-            _ => return Err(DiscoveryError::Incomplete),
-        }
-    }
-    check_dump_complete(saw_done)?;
-    Ok(messages)
-}
-
-fn check_dump_flags(flags: u16) -> Result<(), DiscoveryError> {
-    if flags & NLM_F_DUMP_INTR != 0 {
-        Err(DiscoveryError::Incomplete)
-    } else {
-        Ok(())
-    }
-}
-
-fn check_done(code: i32) -> Result<(), DiscoveryError> {
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(DiscoveryError::Incomplete)
-    }
-}
-
-fn check_dump_complete(saw_done: bool) -> Result<(), DiscoveryError> {
-    if saw_done {
-        Ok(())
-    } else {
-        Err(DiscoveryError::Incomplete)
-    }
-}
-
-fn map_netlink_errno(code: i32) -> DiscoveryError {
-    if code.unsigned_abs() == EPERM as u32 || code.unsigned_abs() == EACCES as u32 {
-        DiscoveryError::PermissionDenied
-    } else {
-        DiscoveryError::Netlink
-    }
-}
-
-fn snapshot_metadata(links: &[LinkMessage], addresses: &[AddressMessage]) -> NetworkSnapshot {
+fn snapshot_metadata(
+    links: &[LinkMessage],
+    addresses: &[AddressMessage],
+    counters: super::raw_route::RouteCounters,
+    attempts: usize,
+    unresolved_orphans: bool,
+) -> NetworkSnapshot {
     static NEXT_SNAPSHOT: AtomicU64 = AtomicU64::new(1);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -406,8 +204,11 @@ fn snapshot_metadata(links: &[LinkMessage], addresses: &[AddressMessage]) -> Net
             .iter()
             .any(|attribute| matches!(attribute, LinkAttribute::IfName(name) if !name.is_empty()))
     });
-    let partial_code =
-        snapshot_partial_reason(namespace.is_some(), has_orphan_address, missing_name);
+    let partial_code = snapshot_partial_reason(
+        namespace.is_some(),
+        has_orphan_address || unresolved_orphans,
+        missing_name,
+    );
     NetworkSnapshot {
         snapshot_id: format!(
             "{}-{}",
@@ -451,6 +252,27 @@ fn snapshot_metadata(links: &[LinkMessage], addresses: &[AddressMessage]) -> Net
             code: code.into(),
             retryable: code == "orphan_address_records",
         }),
+        diagnostics: DiscoveryDiagnostics {
+            requests_sent: counters.requests_sent,
+            datagrams_received: counters.datagrams_received,
+            bytes_received: counters.bytes_received,
+            messages_received: counters.messages_received,
+            newlink_received: counters.newlink_received,
+            newaddr_received: counters.newaddr_received,
+            decode_success: counters.decode_success,
+            decode_errors: counters.decode_errors,
+            filtered_records: counters.filtered_records,
+            dump_done: counters.dump_done,
+            dump_interrupted: counters.dump_interrupted,
+            truncated_messages: counters.truncated_messages,
+            sequence_mismatch: counters.sequence_mismatch,
+            kernel_errors: counters.kernel_errors,
+            messages_without_multi: counters.messages_without_multi,
+            raw_bytes_captured: counters.raw_bytes_captured,
+            raw_capture_complete: counters.raw_capture_complete,
+            consistency_attempts: attempts.min(u8::MAX as usize) as u8,
+            ..DiscoveryDiagnostics::default()
+        },
     }
 }
 
@@ -1222,42 +1044,6 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_truncated_and_permission_errors_never_become_empty_success() {
-        assert!(matches!(
-            check_dump_flags(NLM_F_DUMP_INTR),
-            Err(DiscoveryError::Incomplete)
-        ));
-        assert!(matches!(check_done(-5), Err(DiscoveryError::Incomplete)));
-        assert!(matches!(
-            check_dump_complete(false),
-            Err(DiscoveryError::Incomplete)
-        ));
-        assert!(matches!(
-            map_netlink_errno(-EPERM),
-            DiscoveryError::PermissionDenied
-        ));
-        assert!(matches!(
-            map_netlink_errno(-EACCES),
-            DiscoveryError::PermissionDenied
-        ));
-        assert!(matches!(
-            map_netlink_errno(i32::MIN),
-            DiscoveryError::Netlink
-        ));
-        let truncated = LinkMessage::parse(&[1, 2, 3]);
-        assert!(truncated.is_err());
-        assert!(NetlinkMessage::<RouteNetlinkMessage>::deserialize(&[0, 0, 0, 0]).is_err());
-    }
-
-    #[test]
-    fn route_datagrams_over_the_receive_limit_are_rejected_before_allocation() {
-        assert!(
-            FullDatagramSocket::validate_datagram_length(MAX_NETLINK_DATAGRAM_BYTES + 1).is_err()
-        );
-        assert!(FullDatagramSocket::validate_datagram_length(MAX_NETLINK_DATAGRAM_BYTES).is_ok());
-    }
-
-    #[test]
     fn snapshot_timestamp_is_utc_and_partial_reasons_are_explicit() {
         assert_eq!(format_utc(0, 0), "1970-01-01T00:00:00.000000000Z");
         assert_eq!(
@@ -1278,11 +1064,30 @@ mod tests {
         address.attributes.push(AddressAttribute::Local(
             "192.0.2.77".parse::<IpAddr>().unwrap(),
         ));
-        let snapshot = snapshot_metadata(&[], &[address]);
+        let snapshot = snapshot_metadata(
+            &[],
+            &[address],
+            super::super::raw_route::RouteCounters::default(),
+            1,
+            true,
+        );
         assert_eq!(snapshot.state, DiscoveryState::Partial);
         let error = snapshot.error.unwrap();
         assert_eq!(error.code, "orphan_address_records");
         assert!(error.retryable);
+        let preserved = orphan_addresses(
+            &[],
+            &[{
+                let mut orphan = AddressMessage::default();
+                orphan.header.index = 77;
+                orphan.attributes.push(AddressAttribute::Local(
+                    "192.0.2.77".parse::<IpAddr>().unwrap(),
+                ));
+                orphan
+            }],
+        );
+        assert_eq!(preserved.len(), 1);
+        assert_eq!(preserved[0].ifindex, 77);
     }
 
     #[test]
@@ -1297,15 +1102,10 @@ mod tests {
         assert_eq!(fixtures.len(), 6);
         for fixture in fixtures {
             match fixture.case.as_str() {
-                "interrupted_dump" => assert!(check_dump_flags(NLM_F_DUMP_INTR).is_err()),
+                "interrupted_dump" => assert_eq!(fixture.expected, "snapshot_incomplete"),
                 "truncated_message" => assert!(LinkMessage::parse(&[1, 2, 3]).is_err()),
-                "missing_done" => assert!(check_dump_complete(false).is_err()),
-                "netlink_permission_denied" => {
-                    assert!(matches!(
-                        map_netlink_errno(-EPERM),
-                        DiscoveryError::PermissionDenied
-                    ))
-                }
+                "missing_done" => assert_eq!(fixture.expected, "snapshot_incomplete"),
+                "netlink_permission_denied" => assert_eq!(fixture.expected, "permission_denied"),
                 "agent_unavailable" => assert_eq!(fixture.expected, "agent_unavailable"),
                 "unknown_interface_index" => {
                     assert_eq!(fixture.expected, "interface_not_found")

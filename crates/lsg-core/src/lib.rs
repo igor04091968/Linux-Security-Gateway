@@ -11,10 +11,10 @@ mod version;
 pub use catalog::{Capability, CapabilityState, NavigationCatalog, NavigationSection, Page};
 pub use health::{HealthReport, ReadinessReport};
 pub use network::{
-    AgentNetworkResponse, DiscoveryCapability, DiscoveryErrorInfo, DiscoverySource, DiscoveryState,
-    InterfaceAddress, InterfaceKind, InterfaceState, InterfaceStatistics, NetworkApiError,
-    NetworkInterface, NetworkNamespaceIdentity, NetworkSnapshot, OpaqueAttribute,
-    SnapshotCapabilityState,
+    AgentNetworkResponse, DiscoveryCapability, DiscoveryDiagnostics, DiscoveryErrorInfo,
+    DiscoverySource, DiscoveryState, InterfaceAddress, InterfaceKind, InterfaceState,
+    InterfaceStatistics, NetworkApiError, NetworkInterface, NetworkNamespaceIdentity,
+    NetworkSnapshot, OpaqueAttribute, OrphanAddressRecord, SnapshotCapabilityState,
 };
 pub use rules::{
     ChainMetadata, Editability, ExpressionView, RuleAction, RuleDataState, RuleRecord,

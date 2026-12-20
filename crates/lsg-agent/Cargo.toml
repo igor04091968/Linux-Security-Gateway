@@ -8,7 +8,6 @@ rust-version.workspace = true
 [dependencies]
 lsg-ipc = { path = "../lsg-ipc" }
 lsg-core = { path = "../lsg-core" }
-rtnetlink.workspace = true
 netlink-packet-core.workspace = true
 netlink-packet-route.workspace = true
 tokio.workspace = true

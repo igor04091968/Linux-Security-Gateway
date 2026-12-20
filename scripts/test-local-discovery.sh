@@ -71,26 +71,61 @@ login_status=$(curl --noproxy '*' --silent --output /dev/null --write-out '%{htt
     --data-binary "@$TEMP_DIR/login.json" "$URL/api/v1/auth/login")
 if [ "$login_status" != 200 ]; then echo "Локальная тестовая авторизация не прошла." >&2; exit 1; fi
 
-curl --noproxy '*' --fail --silent --show-error --max-time 8 \
-    --cookie "$TEMP_DIR/cookies" "$URL/api/v1/network/interfaces" >"$TEMP_DIR/snapshot.json"
-python3 - "$TEMP_DIR/snapshot.json" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as stream:
-    result = json.load(stream)
-snapshot = result.get("snapshot", {})
-checks = {
-    "response_kind": result.get("kind") == "interfaces",
-    "source": snapshot.get("source") == "netlink_route",
-    "snapshot_state": snapshot.get("state") in {"complete", "partial"},
-    "utc_timestamp": snapshot.get("timestamp_utc", "").endswith("Z"),
-    "interface_list_shape": isinstance(result.get("interfaces"), list),
-}
-failed = [name for name, passed in checks.items() if not passed]
+cycle=1
+while [ "$cycle" -le 10 ]; do
+    curl --noproxy '*' --fail --silent --show-error --max-time 8 \
+        --cookie "$TEMP_DIR/cookies" "$URL/api/v1/network/interfaces" >"$TEMP_DIR/snapshot-$cycle.json"
+    cycle=$((cycle + 1))
+done
+python3 - "$TEMP_DIR" <<'PY'
+import glob, json, os, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+snapshots = [json.loads(pathlib.Path(name).read_text(encoding="utf-8"))
+             for name in sorted(glob.glob(str(root / "snapshot-*.json")),
+                                key=lambda value: int(pathlib.Path(value).stem.split("-")[-1]))]
+sysfs = {int(pathlib.Path(name).read_text().strip())
+         for name in glob.glob("/sys/class/net/*/ifindex")}
+results = []
+for item in snapshots:
+    snapshot = item.get("snapshot", {})
+    interfaces = item.get("interfaces", [])
+    diagnostics = snapshot.get("diagnostics", {})
+    observed = {interface.get("ifindex") for interface in interfaces}
+    address_count = sum(len(interface.get("addresses", [])) for interface in interfaces)
+    expected_records = len(interfaces) + address_count + len(item.get("orphan_addresses", []))
+    checks = {
+        "kind": item.get("kind") == "interfaces",
+        "source": snapshot.get("source") == "netlink_route",
+        "complete": snapshot.get("state") == "complete",
+        "nonempty": len(interfaces) > 0,
+        "loopback": any(interface.get("kind") == "loopback" for interface in interfaces),
+        "address_links_consistent": not item.get("orphan_addresses"),
+        "raw_lossless": diagnostics.get("raw_capture_complete") is True,
+        "dump_completion": diagnostics.get("dump_done") == 2,
+        "requests": diagnostics.get("requests_sent") == 2,
+        "domain_count": diagnostics.get("domain_records") == expected_records,
+        "ipc_count": diagnostics.get("ipc_records") == expected_records,
+        "api_count": diagnostics.get("api_records") == expected_records,
+        "sysfs_ifindex_match": observed == sysfs,
+    }
+    results.append((checks, len(interfaces), diagnostics))
+failed = [(i + 1, key) for i, (checks, _, _) in enumerate(results)
+          for key, passed in checks.items() if not passed]
 if failed:
-    print("LOCAL_DISCOVERY=FAIL checks=" + ",".join(failed), file=sys.stderr)
+    failures = ",".join(f"cycle{cycle}:{name}" for cycle, name in failed)
+    print(f"LOCAL_DISCOVERY=PARTIAL cycles={len(snapshots)} failed_checks={failures} sensitive_values=redacted", file=sys.stderr)
     sys.exit(1)
-status = "PASS" if snapshot["state"] == "complete" else "PARTIAL"
-namespace_state = "present" if snapshot.get("namespace") is not None else "unavailable"
-reason = snapshot.get("error", {}).get("code", "none")
-print(f"LOCAL_DISCOVERY={status} state={snapshot['state']} source=netlink_route interface_count={len(result['interfaces'])} namespace_identity={namespace_state} reason={reason} sensitive_values=redacted")
+counts = {count for _, count, _ in results}
+if len(counts) != 1:
+    print("LOCAL_DISCOVERY=PARTIAL reason=unstable_interface_count sensitive_values=redacted", file=sys.stderr)
+    sys.exit(1)
+diag = results[-1][2]
+print("LOCAL_DISCOVERY=PASS cycles=10 source=NETLINK_ROUTE ", end="")
+for key in ("requests_sent", "datagrams_received", "bytes_received", "messages_received",
+            "newlink_received", "newaddr_received", "decode_success", "decode_errors",
+            "unknown_attributes", "filtered_records", "domain_records", "ipc_records",
+            "api_records", "orphan_address_records", "dump_done", "dump_interrupted",
+            "truncated_messages", "sequence_mismatch", "kernel_errors", "raw_bytes_captured"):
+    print(f"{key}={diag.get(key, 'missing')} ", end="")
+print("raw_capture_complete=true sysfs_ifindex_match=true sensitive_values=redacted")
 PY

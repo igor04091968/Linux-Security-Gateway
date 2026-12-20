@@ -114,11 +114,21 @@ function syntheticNetworkSnapshot() {
       snapshot_id: 'fixture-0031-001', timestamp_utc: '2026-12-20T12:00:00.000000000Z',
       namespace: null, source: 'test_fixture', state: 'complete', stale: false,
       capabilities: [], error: null,
+      diagnostics: {
+        requests_sent: 0, datagrams_received: 0, bytes_received: 0, messages_received: 0,
+        newlink_received: 0, newaddr_received: 0, decode_success: 0, decode_errors: 0,
+        unknown_attributes: 0, filtered_records: 0, domain_records: 0, ipc_records: 0,
+        api_records: 0, orphan_address_records: 0, dump_done: 0, dump_interrupted: 0,
+        truncated_messages: 0, sequence_mismatch: 0, kernel_errors: 0,
+        messages_without_multi: 0, raw_bytes_captured: 0, raw_capture_complete: false,
+        consistency_attempts: 0,
+      },
     },
     interfaces: [
       { ...base(1, 'lo-fixture', 'loopback'), addresses: [address('ipv4', '127.0.0.1', 8), address('ipv6', '::1', 128)] },
       physical, vlan, bridge, tunnel,
     ],
+    orphan_addresses: [],
   };
 }
 
@@ -365,6 +375,7 @@ try {
   showSyntheticNetwork = true;
   await page.goto(`${normalBase}/status/interfaces`, { waitUntil: 'domcontentloaded' });
   await page.getByText('TEST FIXTURE', { exact: false }).waitFor();
+  await page.getByText('LSG 0.3.1', { exact: false }).waitFor();
   await page.getByText('vlan-fixture', { exact: true }).waitFor();
   await take(page, 'task0031-interfaces-status-1440x900.png');
   await noHorizontalOverflow(page, 'synthetic interfaces 1440x900');
@@ -377,6 +388,7 @@ try {
   assert.match(await vlanDetails.innerText(), /5000000123/);
   await vlanDetails.locator('.opaque-attributes summary').click();
   assert.match(await vlanDetails.innerText(), /0800e8fd01020304/);
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await take(page, 'task0031-interface-details-1440x900.png');
   await page.goto(`${normalBase}/interfaces/vlans`, { waitUntil: 'domcontentloaded' });
   await page.getByText('vlan-fixture', { exact: true }).waitFor();

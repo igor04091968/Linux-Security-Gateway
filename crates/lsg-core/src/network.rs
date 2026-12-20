@@ -102,6 +102,35 @@ pub struct NetworkSnapshot {
     pub stale: bool,
     pub capabilities: Vec<DiscoveryCapability>,
     pub error: Option<DiscoveryErrorInfo>,
+    pub diagnostics: DiscoveryDiagnostics,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveryDiagnostics {
+    pub requests_sent: u64,
+    pub datagrams_received: u64,
+    pub bytes_received: u64,
+    pub messages_received: u64,
+    pub newlink_received: u64,
+    pub newaddr_received: u64,
+    pub decode_success: u64,
+    pub decode_errors: u64,
+    pub unknown_attributes: u64,
+    pub filtered_records: u64,
+    pub domain_records: u64,
+    pub ipc_records: u64,
+    pub api_records: u64,
+    pub orphan_address_records: u64,
+    pub dump_done: u64,
+    pub dump_interrupted: u64,
+    pub truncated_messages: u64,
+    pub sequence_mismatch: u64,
+    pub kernel_errors: u64,
+    pub messages_without_multi: u64,
+    pub raw_bytes_captured: u64,
+    pub raw_capture_complete: bool,
+    pub consistency_attempts: u8,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -141,6 +170,13 @@ pub struct InterfaceAddress {
     pub flags: Vec<String>,
     pub raw_flags: u32,
     pub opaque_attributes: Vec<OpaqueAttribute>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrphanAddressRecord {
+    pub ifindex: u32,
+    pub address: InterfaceAddress,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -202,6 +238,7 @@ pub enum AgentNetworkResponse {
     Interfaces {
         snapshot: NetworkSnapshot,
         interfaces: Vec<NetworkInterface>,
+        orphan_addresses: Vec<OrphanAddressRecord>,
     },
     Interface {
         snapshot: NetworkSnapshot,
@@ -217,6 +254,39 @@ pub enum AgentNetworkResponse {
         ifindex: u32,
         statistics: Option<InterfaceStatistics>,
     },
+}
+
+impl AgentNetworkResponse {
+    pub fn record_count(&self) -> u64 {
+        match self {
+            Self::Interfaces {
+                interfaces,
+                orphan_addresses,
+                ..
+            } => {
+                interfaces.len() as u64
+                    + interfaces
+                        .iter()
+                        .map(|value| value.addresses.len() as u64)
+                        .sum::<u64>()
+                    + orphan_addresses.len() as u64
+            }
+            Self::Interface { interface, .. } => interface
+                .as_ref()
+                .map_or(0, |value| 1 + value.addresses.len() as u64),
+            Self::Addresses { addresses, .. } => addresses.len() as u64,
+            Self::Statistics { statistics, .. } => u64::from(statistics.is_some()),
+        }
+    }
+
+    pub fn diagnostics_mut(&mut self) -> &mut DiscoveryDiagnostics {
+        match self {
+            Self::Interfaces { snapshot, .. }
+            | Self::Interface { snapshot, .. }
+            | Self::Addresses { snapshot, .. }
+            | Self::Statistics { snapshot, .. } => &mut snapshot.diagnostics,
+        }
+    }
 }
 
 #[cfg(test)]

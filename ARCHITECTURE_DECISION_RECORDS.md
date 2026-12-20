@@ -92,3 +92,13 @@ Apply разрешён только после `Validate`, durable `Snapshot`, �
 Сборка проверяет отсутствие Netlink crates в API/WASM и отсутствие Netfilter/CLI/write API в discovery. Для opaque NLA применяется малый encoder: стандартный emitter `netlink-packet-core 0.9.0` затирает `NLA_F_NET_BYTEORDER` при одновременных `NLA_F_NESTED` и `NLA_F_NET_BYTEORDER`. `encoded_hex` сохраняет оба флага и payload, но padding канонизируется нулями, поскольку typed parser его не сохраняет. Это не raw datagram и не round-trip для изменений.
 
 Прототип не устанавливает межпользовательскую границу: API и агент пока запускаются под одним UID. Read-only runtime, проверки `MSG_TRUNC`/`ENOBUFS` для transport, уведомления о drift и производственное hardening фиксируются отдельно.
+
+## ADR-014 · Raw-first NETLINK_ROUTE receive TASK-003.1.1
+
+**Статус:** принят для локального read-only прототипа; owner acceptance ожидается. Дата: 2026-12-20.
+
+Путь `rtnetlink 0.24.0` / `netlink-proto 0.14.1` удалён из production dependency graph агента. В source-level review `NetlinkCodec::decode` очистка невалидного framing возвращает `Ok(None)`, а deserialize error логируется и пропускается. Изолированная сборка baseline-коммита подтвердила результат: ноль link DTO, orphan addresses, 6 typed decode errors и 7 framing errors при успешном завершении старого collector. Конкретные raw-сообщения baseline не захватывались; поэтому их индивидуальные причины не реконструируются.
+
+Новый адаптер читает полный datagram непосредственно через `netlink-sys`, сохраняет raw capture в ограниченной памяти до typed decode, проверяет отправителя/sequence/флаги/errors/DONE и отказывает на любом повреждении. Для typed projection повторно используются `netlink-packet-core 0.9.0` и `netlink-packet-route 0.34.0`. Публичные DTO и операции IPC остаются typed; IPC protocol version увеличена до 3 из-за diagnostics и orphan records.
+
+Текущая runtime-сверка доказала десять последовательных полных read-only циклов на локальной среде и совпадение набора ifindex с sysfs. Это подтверждает данный стенд, не всякую версию ядра, namespace/sysfs mount или будущий dump под изменяющейся конфигурацией. Multi-subsystem атомарность, multicast drift detection, apply, watchdog rollback и management access остаются не реализованными.

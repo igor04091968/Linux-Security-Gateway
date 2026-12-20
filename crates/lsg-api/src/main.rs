@@ -649,6 +649,13 @@ async fn network_agent_request(
                         true,
                         "Ответ Netlink неполный; снимок отброшен.",
                     ),
+                    "netlink_decode_error"
+                    | "netlink_sequence_mismatch"
+                    | "netlink_kernel_error" => (
+                        StatusCode::BAD_GATEWAY,
+                        false,
+                        "Ответ Netlink не прошёл проверку framing, sequence или статуса ядра.",
+                    ),
                     "interface_not_found" => (
                         StatusCode::NOT_FOUND,
                         false,
@@ -718,7 +725,9 @@ async fn network_agent_request(
         }
     };
     match response {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            let api_records = payload.record_count();
+            payload.diagnostics_mut().api_records = api_records;
             let _ = state
                 .security
                 .record_audit(

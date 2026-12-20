@@ -477,7 +477,7 @@ fn AuthenticatedApp(auth: AuthResponse) -> impl IntoView {
             } else {
                 view! { <AccessDeniedPage/> }.into_any()
             }}
-            <footer class="footer">"LSG 0.3.0 · защищённая локальная сессия · discovery только read-only и по явному запуску"</footer>
+            <footer class="footer">"LSG " {env!("CARGO_PKG_VERSION")} " · защищённая локальная сессия · discovery только read-only и по явному запуску"</footer>
         </main>
     }
 }
@@ -1048,7 +1048,7 @@ fn NetworkDashboardWidget() -> impl IntoView {
                 </div>
             </Show>
             {move || result.get().map(|value| match value {
-                AgentNetworkResponse::Interfaces { snapshot, interfaces } => {
+                AgentNetworkResponse::Interfaces { snapshot, interfaces, .. } => {
                     let source = discovery_source_label(snapshot.source, snapshot.state);
                     let count = interfaces.len();
                     let up = interfaces.iter().filter(|interface| interface.administrative_state == InterfaceState::Up).count();

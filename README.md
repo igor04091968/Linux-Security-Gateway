@@ -88,7 +88,7 @@ cargo +1.95.0 tree --locked -d
 
 Скриншоты TASK-001 и TASK-002 находятся в `docs/evidence/`. Результат TASK-001 сохранён в [TASK-001_IMPLEMENTATION_REPORT.md](TASK-001_IMPLEMENTATION_REPORT.md), результат TASK-002 — в [TASK-002_IMPLEMENTATION_REPORT.md](TASK-002_IMPLEMENTATION_REPORT.md).
 
-Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и запрашивает только интерфейсы и адреса текущего namespace. В stdout выводятся статус, количество записей и наличие namespace identity; IP, MAC и имена не печатаются. Процессы и временные файлы удаляются после запуска. `PASS` означает полный snapshot, `PARTIAL` сохраняет факт неполного обнаружения. Запускать только в локальной среде разработки, не на рабочем прокси.
+Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 
 ## Защита доступа
 
@@ -139,3 +139,6 @@ cargo +1.95.0 tree --locked -d
 - [ADR TASK-002](TASK-002_SECURITY_FOUNDATION_ADR.md)
 - [ADR-013 TASK-003.1](ARCHITECTURE_DECISION_RECORDS.md#adr-013--read-only-discovery-интерфейсов-task-0031)
 - [Отчёт TASK-003.1](TASK-003.1_IMPLEMENTATION_REPORT.md)
+- [Root cause TASK-003.1.1](ROOT_CAUSE_ANALYSIS.md)
+- [Тестовый отчёт lossless reader](NETLINK_LOSSLESS_TEST_REPORT.md)
+- [Отчёт TASK-003.1.1](TASK-003.1.1_IMPLEMENTATION_REPORT.md)
