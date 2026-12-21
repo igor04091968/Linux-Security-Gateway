@@ -1,4 +1,10 @@
-# LSG 0.3.18 — local release-program increment
+# LSG 0.3.19 — local release-program increment
+
+## Included in 0.3.19
+
+Adds read-only nftables `reject` expression projection. The encoded reject type is validated as BE32 in network byte order; the ICMP code remains a numeric U8 because its meaning depends on reject type and packet family. Invalid or unsupported attributes keep the expression opaque. No Netfilter state is changed.
+
+## Earlier increment: 0.3.18
 
 ## Included in 0.3.18
 
