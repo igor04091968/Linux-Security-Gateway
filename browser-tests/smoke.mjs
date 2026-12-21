@@ -674,7 +674,7 @@ try {
       source: 'synthetic_browser_fixture',
       state: 'partial',
       raw_capture_complete: true,
-      record_count: 4,
+      record_count: 5,
       offset: 0,
       limit: 50,
       statuses: [
@@ -682,6 +682,7 @@ try {
         { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' },
         { subsystem: 'flowtables', state: 'complete', record_count: 1, error_code: null },
         { subsystem: 'chains', state: 'complete', record_count: 1, error_code: null },
+        { subsystem: 'stateful_objects_and_counters', state: 'complete', record_count: 1, error_code: null },
       ],
       records: [{
         source_order: 0,
@@ -798,6 +799,28 @@ try {
         set_elements: [],
         attribute_kinds: [1, 3, 7, 10, 32772, 5, 8],
         opaque: false,
+      }, {
+        source_order: 4,
+        kind: 'stateful_object',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'global_meter',
+        handle: '1230066625199609624',
+        expressions: [],
+        expression_details: [],
+        attributes: [
+          { kind: 1, field: 'table', value: 'synthetic_table', recognized: true },
+          { kind: 2, field: 'name', value: 'global_meter', recognized: true },
+          { kind: 4, field: 'counter_data', value: 'present', recognized: true },
+          { kind: 1, field: 'object_bytes', value: '72623859790382856', recognized: true },
+          { kind: 2, field: 'object_packets', value: '4294967297', recognized: true },
+          { kind: 5, field: 'reference_count', value: '16909060', recognized: true },
+          { kind: 3, field: 'object_type', value: 'counter', recognized: true },
+        ],
+        set_elements: [],
+        attribute_kinds: [1, 2, 32772, 5, 6, 3],
+        opaque: false,
       }],
     }),
   }));
@@ -811,6 +834,7 @@ try {
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
+  await page.getByText('object_bytes=72623859790382856', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
@@ -819,6 +843,8 @@ try {
   await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
   await page.locator('.routing-table tbody tr').nth(3).scrollIntoViewIfNeeded();
   await take(page, 'nftables-chain-synthetic-1440x900.png');
+  await page.locator('.routing-table tbody tr').nth(4).scrollIntoViewIfNeeded();
+  await take(page, 'nftables-counter-object-synthetic-1440x900.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
   const mobileTable = page.locator('.table-wrap');
@@ -847,6 +873,11 @@ try {
   await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await page.waitForTimeout(100);
   await take(page, 'nftables-chain-synthetic-390x844.png');
+  const mobileCounterRow = page.locator('.routing-table tbody tr').nth(4);
+  await mobileCounterRow.scrollIntoViewIfNeeded();
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await page.waitForTimeout(100);
+  await take(page, 'nftables-counter-object-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
