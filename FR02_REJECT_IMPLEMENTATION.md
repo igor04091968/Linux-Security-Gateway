@@ -29,4 +29,6 @@ Targeted `cargo +1.95.0 test --offline -p lsg-netfilter`: 23 tests passed. Full 
 
 Для package build staging и временный systemd verification root теперь размещаются в `${TMPDIR:-/tmp}`, чтобы сборка не зависела от `chmod` возможностей Cargo target filesystem. Полный CI/package validation прошли на вынесенном build target.
 
+После documentation commit `b79a241573383ad3c13cc8c67531a54cb5488974` выполнен clean-source package rebuild. Manifest подтверждает `source_tree_dirty=false`. DEB SHA-256: `edaee7f5913d97fd1abb1fca0caef55cedbbf99efc08cca1df5a2643253afa6f`; SPDX SBOM SHA-256: `24440215d6d3b09436be83a538cb44b8c1250900fe111e4b95198113536b38d8`. `sha256sum -c SHA256SUMS` и `dpkg-deb --info` прошли.
+
 Изменены только source code, synthetic browser fixture и документация. Firewall, routes, interfaces, services и production не менялись. Пакет не устанавливался; push не выполнялся.
