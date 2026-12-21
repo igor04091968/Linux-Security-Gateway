@@ -194,4 +194,4 @@ Adds bounded nftables `masq` and `redir` expression projections using their dist
 
 Full `scripts/ci.sh` passed with 175 workspace Rust tests, fmt, strict Rust/WASM Clippy, release/WASM builds, dependency-boundary checks, cargo audit, package validation, Playwright desktop/mobile and HTTPS regression. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; live decoding remains unverified, so FR-02 and the release stay PARTIAL. Screenshots use synthetic data: `docs/evidence/nftables-masq-redir-synthetic-*.png`.
 
-The clean-source Ubuntu 24.04 amd64 package and checksums are recorded after the documentation commit in the implementation report and release readiness matrix. The package is unsigned and was not installed.
+The clean-source Ubuntu 24.04 amd64 package was built from `1e408844ddf6a1adb4c424c284d6deefe6c812c0` with `source_tree_dirty=false`. DEB SHA-256: `4c05f64dafc0c0737c62b8b2cef77db3d0695be4ad3e12db2f0a13f5a65bef47`; SBOM SHA-256: `de177ff7fea5b771f0d175f0ceeb50b4dc2cd689de8ef4a8064f5f15c7c15304`. `SHA256SUMS` passed. The package is unsigned and was not installed.

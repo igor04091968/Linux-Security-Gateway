@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.25 DEB/SBOM from `3c63be1e7791f1c245d995012e9d8c999f9fa435`; `source_tree_dirty=false`; DEB `b389a9430896711fe95ab9ef417d33ea54d687cb9e5a93ec6448a4c10e0d1769`; SBOM `56c4fec1b8521ea2255ff66bb241fb427c230011a61913f4f57e7d954a42e509`; `SHA256SUMS` verified|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|0.3.26 DEB/SBOM from `1e408844ddf6a1adb4c424c284d6deefe6c812c0`; `source_tree_dirty=false`; DEB `4c05f64dafc0c0737c62b8b2cef77db3d0695be4ad3e12db2f0a13f5a65bef47`; SBOM `de177ff7fea5b771f0d175f0ceeb50b4dc2cd689de8ef4a8064f5f15c7c15304`; `SHA256SUMS` verified|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.26 full CI PASS; `masq`/`redir` screenshots are in `docs/evidence/`|
