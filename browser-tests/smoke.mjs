@@ -625,14 +625,40 @@ try {
     console.log(`NFT_RUNTIME cycle=${cycle.cycle} api_requests=${cycle.api_requests} api_records=${cycle.api_records} agent_records=${cycle.agent_records} rules_state=${cycle.status} duration_ms=${cycle.duration_ms}`);
   }
   console.log(`NFT_RUNTIME_SUMMARY cycles=10 stable_counts=${nftObservedCounts.length === 1} independent_oracle=${nftRuntimeOracle}`);
-  const liveConntrack = await liveRoutingPage.request.get(`${routingBase}/api/v1/network/conntrack?limit=10`, { timeout: 18000 });
-  assert.equal(liveConntrack.status(), 200);
-  const liveConntrackBody = await liveConntrack.json();
-  assert.equal(liveConntrackBody.source, 'local_read_only_netlink_conntrack');
-  assert.ok(['complete', 'partial', 'permission_denied', 'unsupported', 'timeout'].includes(liveConntrackBody.state));
-  assert.ok(Array.isArray(liveConntrackBody.status));
-  assert.ok(Array.isArray(liveConntrackBody.items));
-  assert.equal('raw_datagrams' in liveConntrackBody, false, 'raw conntrack bytes must not cross the API');
+  const conntrackRuntimeCycles = [];
+  for (let cycle = 1; cycle <= 10; cycle++) {
+    if (cycle > 1) await liveRoutingPage.waitForTimeout(1100);
+    const started = Date.now();
+    const response = await liveRoutingPage.request.get(
+      `${routingBase}/api/v1/network/conntrack?limit=10${cycle > 1 ? '&refresh=true' : ''}`,
+      { timeout: 18000 },
+    );
+    assert.equal(response.status(), 200, `conntrack read-only cycle ${cycle} must return a structured snapshot`);
+    const body = await response.json();
+    assert.equal(body.source, 'local_read_only_netlink_conntrack');
+    assert.ok(['complete', 'partial', 'permission_denied', 'unsupported', 'timeout', 'unavailable'].includes(body.state));
+    assert.ok(Array.isArray(body.status));
+    assert.ok(Array.isArray(body.items));
+    assert.equal('raw_datagrams' in body, false, 'raw conntrack bytes must not cross the API');
+    const familyRecords = body.status
+      .filter(status => status.family !== 'snapshot')
+      .reduce((total, status) => total + status.record_count, 0);
+    assert.equal(body.total, familyRecords, 'API record count must match family collector counts');
+    conntrackRuntimeCycles.push({
+      cycle,
+      api_requests: 1,
+      api_records: body.total,
+      items_returned: body.items.length,
+      family_records: familyRecords,
+      status: body.state,
+      duration_ms: Date.now() - started,
+    });
+  }
+  for (const cycle of conntrackRuntimeCycles) {
+    console.log(`CONNTRACK_RUNTIME cycle=${cycle.cycle} api_requests=${cycle.api_requests} api_records=${cycle.api_records} items_returned=${cycle.items_returned} family_records=${cycle.family_records} state=${cycle.status} duration_ms=${cycle.duration_ms}`);
+  }
+  const conntrackCounts = [...new Set(conntrackRuntimeCycles.map(cycle => cycle.api_records))];
+  console.log(`CONNTRACK_RUNTIME_SUMMARY cycles=10 stable_counts=${conntrackCounts.length === 1} independent_oracle=unavailable`);
   await liveRoutingPage.goto(`${routingBase}/diagnostics/conntrack`, { waitUntil: 'domcontentloaded' });
   await liveRoutingPage.getByRole('heading', { level: 1, name: 'Conntrack' }).waitFor();
   await liveRoutingPage.locator('.routing-meta').waitFor();
