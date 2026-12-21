@@ -6,6 +6,8 @@ The native read-only chain inventory now projects supported base-chain hook numb
 
 The full CI passed with 150 Rust tests, strict Clippy, release/WASM, package validation, cargo audit, Playwright and HTTPS regression. Ten local unprivileged Netfilter reads and the `nft` oracle returned `PermissionDenied`; no live chain data was available. Desktop/mobile proof uses synthetic fixtures under `docs/evidence/`. FR-02 and release status remain PARTIAL.
 
+The clean-source Ubuntu 24.04 amd64 package was rebuilt from commit `6a6dd6d34be597ecb65c48de5a4fba31f0997ee5`; the manifest records `source_tree_dirty=false`. The DEB SHA-256 is `f453ee179c63837eae42447e6142139b95121dde55b8d6bdc8b3b26966ebf075`; SPDX SBOM SHA-256 is `b84723e818d19edc789f5eac974a8a27eb68d56dd79c63fe004fd3b3eb9eec6c`. The unsigned package passed validation and was not installed.
+
 ## Earlier increment: 0.3.13
 
 - Read-only flowtable discovery exposes supported table/name/handle, hook number/priority, ordered device references, reference count and known offload/counter flags using IPC v8.

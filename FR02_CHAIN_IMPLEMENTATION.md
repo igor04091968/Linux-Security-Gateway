@@ -20,6 +20,8 @@ Three offline regression tests cover a base-chain fixture with a negative priori
 
 The full `CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 scripts/ci.sh` completed with exit 0 and 150 Rust tests. Formatting, strict Rust/WASM Clippy, release and WASM builds, dependency-boundary checks, package validation, Playwright, and HTTPS regression passed. `cargo audit` found no known vulnerable dependency and retained the allowed unmaintained `paste 1.0.15` warning (`RUSTSEC-2024-0436`).
 
+The clean-source Ubuntu 24.04 amd64 DEB was rebuilt from commit `6a6dd6d34be597ecb65c48de5a4fba31f0997ee5` with `source_tree_dirty=false`. Its SHA-256 is `f453ee179c63837eae42447e6142139b95121dde55b8d6bdc8b3b26966ebf075`; the SPDX SBOM SHA-256 is `b84723e818d19edc789f5eac974a8a27eb68d56dd79c63fe004fd3b3eb9eec6c`. The unsigned package passed validation and was not installed.
+
 Ten local unprivileged Netfilter reads and the independent `nft` oracle returned `PermissionDenied`. This verifies fail-closed behavior only; no live chain record was compared with an independent source. FR-02 and Release Program 1.0 remain PARTIAL.
 
 ## Limits

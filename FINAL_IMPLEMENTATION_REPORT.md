@@ -47,7 +47,7 @@ Version 0.3.14 adds bounded nftables chain projection for base-hook number/name,
 
 ## Verification
 
-Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; see the [flowtable report](FR02_FLOWTABLE_IMPLEMENTATION.md). Version 0.3.14 full CI passed with 150 Rust tests, strict Rust/WASM Clippy, release/WASM builds, package validation, cargo audit, Playwright and HTTPS regression; ten local Netfilter reads and the independent `nft` oracle returned `PermissionDenied`. Chain screenshots use synthetic data at 1440×900 and 390×844. See the [chain report](FR02_CHAIN_IMPLEMENTATION.md). The clean-source 0.3.13 package is documented under `target/release-artifacts/0.3.13/`; the 0.3.14 package rebuild is pending the implementation commit.
+Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; see the [flowtable report](FR02_FLOWTABLE_IMPLEMENTATION.md). Version 0.3.14 full CI passed with 150 Rust tests, strict Rust/WASM Clippy, release/WASM builds, package validation, cargo audit, Playwright and HTTPS regression; ten local Netfilter reads and the independent `nft` oracle returned `PermissionDenied`. Chain screenshots use synthetic data at 1440×900 and 390×844. See the [chain report](FR02_CHAIN_IMPLEMENTATION.md). The clean-source Ubuntu 24.04 amd64 package was rebuilt from commit `6a6dd6d34be597ecb65c48de5a4fba31f0997ee5`; its manifest records `source_tree_dirty=false`. DEB SHA-256 is `f453ee179c63837eae42447e6142139b95121dde55b8d6bdc8b3b26966ebf075`, and SPDX SBOM SHA-256 is `b84723e818d19edc789f5eac974a8a27eb68d56dd79c63fe004fd3b3eb9eec6c`. Package validation passed; the package is unsigned and not installed.
 
 The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
 
@@ -67,7 +67,7 @@ Version 0.3.12 verification: full `scripts/ci.sh` completed with exit 0 and 142 
 
 The clean-source Ubuntu 24.04 amd64 package and manifest were rebuilt from implementation commit `971d95153477dbd24bfa49324c6af89185fd3401` (`source_tree_dirty=false`) and checksum-validated. The 0.3.12 DEB SHA-256 is `ae89303eac1ac99ad74c7df765f52fedb7c2204077959846aa50a54ffa17a9b4`; the SPDX SBOM SHA-256 is `295136f9f00765dbbb930f6e5d1e2341cf53529254fecf03ab9b5733698aa928`. The package is unsigned and was not installed. Historical 0.3.11 artifacts are under `target/release-artifacts/0.3.11/`.
 
-The 0.3.8–0.3.13 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest artifacts are under `target/release-artifacts/0.3.13/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
+The 0.3.8–0.3.14 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest artifacts are under `target/release-artifacts/0.3.14/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
 ## Release gate
 
