@@ -93,7 +93,7 @@ cargo +1.95.0 test --locked --workspace --exclude lsg-web
 cargo +1.95.0 tree --locked -d
 ```
 
-Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03/04 и FR-02, включая таблицу set/map на desktop и mobile. Runtime-снимки не содержат реальную сетевую топологию. Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
+Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03/04 и FR-02, включая set/map, flowtable, chain и standalone counter object на desktop/mobile. Runtime-снимки не содержат реальную сетевую топологию. Последний отчёт по nftables projection: [FR-02 counter-object increment](FR02_COUNTER_OBJECT_IMPLEMENTATION.md). Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
 
 Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 
@@ -165,6 +165,7 @@ FR-05 содержит ограниченную typed candidate schema и лок
 - [FR-02 interval-set projection increment](FR02_INTERVAL_SET_IMPLEMENTATION.md)
 - [FR-02 NAT/counter projection increment](FR02_NAT_COUNTER_IMPLEMENTATION.md)
 - [FR-02 verdict projection increment](FR02_VERDICT_IMPLEMENTATION.md)
+- [FR-02 standalone counter-object increment](FR02_COUNTER_OBJECT_IMPLEMENTATION.md)
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
 - [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [ADR-019 candidate configuration store](ARCHITECTURE_DECISION_RECORDS.md#adr-019--revision-checked-candidate-configuration-store)

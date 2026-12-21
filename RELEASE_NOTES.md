@@ -1,4 +1,14 @@
-# LSG 0.3.14 — local release-program increment
+# LSG 0.3.15 — local release-program increment
+
+## Included in 0.3.15
+
+Flowtable and nftables object scalar fields now decode in network byte order on every host architecture. Standalone stateful `counter` objects expose bounded table/name/type/handle/reference fields and their 64-bit byte and packet values. Unknown, duplicate, malformed and oversized data remains OPAQUE/PARTIAL. Object user data is not exposed; no IPC version change was needed.
+
+The full `scripts/ci.sh` passed with 153 Rust tests, strict Rust/WASM Clippy, release and WASM builds, dependency-boundary checks, package validation, cargo audit, Playwright and HTTPS regression. Synthetic counter-object records were checked in Chromium at 1440×900 and 390×844. Ten local read-only Netfilter requests and the independent `nft` oracle returned `PermissionDenied`; live firewall data remains unverified. Audit found no known vulnerable dependency and retained the allowed warning for unmaintained `paste 1.0.15` (`RUSTSEC-2024-0436`).
+
+The clean-source Ubuntu 24.04 amd64 package and SPDX SBOM evidence is recorded in [FR-02 counter-object report](FR02_COUNTER_OBJECT_IMPLEMENTATION.md). The package is unsigned and was not installed. FR-02 and the overall release remain PARTIAL.
+
+## Earlier increment: 0.3.14
 
 ## Included in 0.3.14
 
