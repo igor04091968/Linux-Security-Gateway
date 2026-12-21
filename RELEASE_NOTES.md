@@ -7,7 +7,9 @@
 
 ## Verification
 
-To be filled after the 0.3.12 CI, browser and clean-package gates complete.
+`scripts/ci.sh` passed with exit 0 and 142 Rust tests. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, audit, package validation, Playwright and HTTPS regression passed. Ten local unprivileged nftables reads and the independent `nft` oracle returned `PermissionDenied`, so live nftables data remains unverified. Synthetic desktop and mobile screenshots are under `docs/evidence/`.
+
+Clean-source Ubuntu 24.04 amd64 package from commit `971d95153477dbd24bfa49324c6af89185fd3401` has SHA-256 `ae89303eac1ac99ad74c7df765f52fedb7c2204077959846aa50a54ffa17a9b4`. SPDX SBOM SHA-256 is `295136f9f00765dbbb930f6e5d1e2341cf53529254fecf03ab9b5733698aa928`. The manifest records `source_tree_dirty=false`; checksums were verified. The package is unsigned and was not installed.
 
 FR-02 and the release remain PARTIAL. Live Netfilter reads are still subject to local kernel permission. No host firewall, route, interface, service or namespace was changed.
 
