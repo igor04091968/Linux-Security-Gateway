@@ -18,6 +18,7 @@ The field layout and validation were checked against Linux v6.12 `include/uapi/l
 - Full `scripts/ci.sh` passed with 178 workspace tests, fmt, strict Rust/WASM Clippy, release/WASM builds, dependency-boundary checks, package validation, cargo audit, Browser and HTTPS regression.
 - Synthetic desktop/mobile browser captures: `docs/evidence/nftables-payload-synthetic-1440x900.png` and `docs/evidence/nftables-payload-synthetic-390x844.png`.
 - Ten local nftables API reads and ten conntrack reads returned structured `PermissionDenied`; native nftables oracle returned `PermissionDenied`, and conntrack oracle was unavailable. Successful live projection is NOT TESTED.
-- Audit reported no known vulnerable dependencies and retained one allowed warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`). The CI package was built from a dirty source tree and is not the release artifact.
+- Audit reported no known vulnerable dependencies and retained one allowed warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
+- Clean-source Ubuntu 24.04 amd64 package: built from documentation commit `bfc1772dc39bbb0ecfcf569dfe0894f842cc1e51`, manifest `source_tree_dirty=false`. DEB SHA-256 `123458642060ef7528853be8389bc80d1b9dc681529206aeaa13148ebf9a1c41`; SPDX SBOM SHA-256 `714c86b4990ea940fa838136b929e58ee667d27d09696648a796be05ac7c2416`; all `SHA256SUMS` entries verified. The package is unsigned and was not installed.
 
 No firewall, conntrack, network, namespace, or service state changed. FR-02 remains PARTIAL; full rule dataflow, remaining expression/object semantics, successful live comparison, and multi-kernel coverage remain open.

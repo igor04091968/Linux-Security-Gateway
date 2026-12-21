@@ -5,7 +5,7 @@
 **Latest implementation version:** 0.3.28
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The current increment, 0.3.28, adds a bounded Linux v6.12-checked nftables `payload` projection. Full `scripts/ci.sh` passed with 178 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for transitive `paste 1.0.15` (RUSTSEC-2024-0436). The CI package was assembled from a dirty source tree and is not the release artifact; a clean-source Ubuntu 24.04 amd64 package will be built from the documentation commit and pinned after verification. FR-02 and the overall release stay PARTIAL. See [payload report](FR02_PAYLOAD_IMPLEMENTATION.md), [byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md), [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The current increment, 0.3.28, adds a bounded Linux v6.12-checked nftables `payload` projection. Full `scripts/ci.sh` passed with 178 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for transitive `paste 1.0.15` (RUSTSEC-2024-0436). A clean-source Ubuntu 24.04 amd64 package was rebuilt from `bfc1772dc39bbb0ecfcf569dfe0894f842cc1e51` with `source_tree_dirty=false`; DEB SHA-256 `123458642060ef7528853be8389bc80d1b9dc681529206aeaa13148ebf9a1c41`, SPDX SBOM SHA-256 `714c86b4990ea940fa838136b929e58ee667d27d09696648a796be05ac7c2416`, and `SHA256SUMS` verified. The package is unsigned and was not installed. FR-02 and the overall release stay PARTIAL. See [payload report](FR02_PAYLOAD_IMPLEMENTATION.md), [byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md), [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -34,6 +34,8 @@ Adds the bounded `byteorder` expression projection. Linux v6.12 source accepts `
 ## Version 0.3.28 increment
 
 The shared projector validates nftables `payload` register mode, required selectors, length/offset ranges, data-register capacity and checksum metadata against Linux v6.12. Packet bytes and rule semantics are not evaluated. Forty `lsg-netfilter` tests passed; full CI passed with 178 workspace tests, strict lint, release/WASM, package validation, audit, browser and HTTPS checks. Synthetic desktop/mobile screenshots are recorded in `docs/evidence/`. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live decoding is NOT TESTED. See [the increment report](FR02_PAYLOAD_IMPLEMENTATION.md). The CI package was built from a dirty source tree and is not a release artifact.
+
+Version 0.3.28 implementation commit: `cd8ab3678785258aa4afabeacdb1baca6fca6fcd`, based on `8ee64ac83ea307ae777828581bd56b5c1139c09e`. Documentation/package source commit: `bfc1772dc39bbb0ecfcf569dfe0894f842cc1e51`; final package hash pins are recorded in `COMPATIBILITY_MATRIX.md`.
 
 ## Version 0.3.25 increment
 
@@ -141,4 +143,4 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 `payload` expression report](FR02_PAYLOAD_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
-- Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.27/`
+- Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.28/`
