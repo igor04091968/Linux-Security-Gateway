@@ -50,6 +50,7 @@ LSG_IPC_SOCKET="$RUNTIME_DIR/agent.sock" \
 
 - Unit fixtures покрывают GET-only encoder, successful empty DONE, wrong subsystem, tuples/NAT/status/TCP/zone/ID, duplicate tuples, opaque attributes и structured permission/overrun mapping.
 - API fixtures проверяют auth, disabled default, server pagination/filter bounds и synthetic DEMO.
-- Playwright включает disabled/DEMO/live navigation, desktop/mobile и runtime API contracts; последний полный browser run и HTTPS regression прошли. UI screenshot на demo данных сохранён в `docs/evidence/conntrack-demo-{1440x900,390x844}.png`.
-- **NOT TESTED:** runtime kernel collection, native oracle equality, high-cardinality performance, kernel matrix, injected mid-dump `ENOBUFS`/`MSG_TRUNC`/process failure.
+- Playwright включает disabled/DEMO/live navigation, desktop/mobile и 10 последовательных API refresh cycles. Все 10 циклов вернули `PermissionDenied` и ноль записей; количество API записей совпало с суммой IPv4/IPv6 collector counts. Это подтверждает fail-closed путь, но не чтение live flows. Подробности и redacted counts находятся в [FR-03 runtime report](FR03_CONNTRACK_RUNTIME_REPORT.md). UI screenshot на demo данных сохранён в `docs/evidence/conntrack-demo-{1440x900,390x844}.png`.
+- На текущем host отсутствуют доступные `/proc/net/nf_conntrack` и `/proc/net/ip_conntrack`, а `conntrack` CLI не установлен. Поэтому независимая native oracle проверка не выполнялась; пакеты не устанавливались.
+- **NOT TESTED:** successful runtime kernel collection, native oracle equality, high-cardinality performance, kernel matrix, injected mid-dump `ENOBUFS`/`MSG_TRUNC`/process failure.
 - Live tuple values не записываются в report, logs, screenshots или audit.

@@ -99,6 +99,8 @@ cargo +1.95.0 tree --locked -d
 
 Routing/Policy/Neighbour discovery работает по тому же локальному пути. Для десяти циклов read-only сверки Routes, RPDB, ARP/NDP и nexthops после полного CI используйте `scripts/test-local-routing.sh`. Harness отказывает под root или при `CAP_NET_ADMIN`, запускает агент/API на loopback/UDS, использует существующий `ip -j` только как независимый локальный oracle и выводит агрегированные количества без адресов, MAC, имён и топологии. Временные данные и процессы удаляются при выходе. Не запускать на production/proxy.
 
+Browser CI также выполняет 10 последовательных read-only запросов conntrack и печатает только статусы, количества записей и длительности. Текущая среда отвечает `PermissionDenied`; эти циклы проверяют обработку отказа, а не live tuple decoding. См. [FR-03 runtime report](FR03_CONNTRACK_RUNTIME_REPORT.md).
+
 ## Защита доступа
 
 `lsgctl admin init` создаёт первого администратора локально; стандартных паролей нет. Пароли хешируются Argon2id. Сессии серверные, до 8 часов с idle timeout 30 минут; cookie имеет `HttpOnly` и `SameSite=Strict`, а при HTTPS — `Secure`. Изменяющие запросы защищены CSRF-токеном, Host и Origin. API проверяет granular permissions на сервере и закрывает неизвестные права по умолчанию.
