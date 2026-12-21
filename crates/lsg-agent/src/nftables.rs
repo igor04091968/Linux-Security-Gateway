@@ -1699,7 +1699,7 @@ fn stateful_object_type(value: u32) -> (Option<String>, bool) {
         10 => Some("synproxy"),
         _ => None,
     };
-    let supported = matches!(value, 1 | 2 | 3 | 4 | 5);
+    let supported = matches!(value, 1..=5);
     (known.map(str::to_owned), supported)
 }
 
