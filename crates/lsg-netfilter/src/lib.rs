@@ -849,6 +849,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("reject", "reject") => {
                 projection_complete &= project_reject_expression(values, &mut attributes);
             }
+            ("log", "log") => {
+                projection_complete &= project_log_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -1128,6 +1131,158 @@ fn project_reject_expression(
     complete
 }
 
+fn project_log_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_log_dump emits ULOG group/snaplen/qthreshold as BE16/BE32,
+    // and LOG level/flags as BE32. Prefix is an NLA_STRING. A log expression
+    // selects exactly one mode: group (NFLOG) or level (kernel LOG).
+    const LOG_GROUP: u16 = 1;
+    const LOG_PREFIX: u16 = 2;
+    const LOG_SNAPLEN: u16 = 3;
+    const LOG_QTHRESHOLD: u16 = 4;
+    const LOG_LEVEL: u16 = 5;
+    const LOG_FLAGS: u16 = 6;
+    const NF_LOG_MASK: u32 = 0x2f;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 7];
+    let mut has_group = false;
+    let mut has_level = false;
+    let mut has_snaplen = false;
+    let mut has_qthreshold = false;
+    let mut has_flags = false;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (LOG_GROUP..=LOG_FLAGS).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            LOG_GROUP => {
+                has_group = true;
+                let number = read_nla_be_u16(value);
+                (
+                    "group",
+                    number.map(|number| number.to_string()),
+                    raw_kind == (LOG_GROUP | NLA_F_NET_BYTEORDER) && number.is_some(),
+                )
+            }
+            LOG_PREFIX => {
+                let prefix = read_nla_string(value, 128);
+                let valid = raw_kind == LOG_PREFIX && prefix.is_some();
+                ("prefix", prefix, valid)
+            }
+            LOG_SNAPLEN => {
+                has_snaplen = true;
+                let number = read_nla_be_u32(value);
+                (
+                    "snaplen",
+                    number.map(|number| number.to_string()),
+                    raw_kind == (LOG_SNAPLEN | NLA_F_NET_BYTEORDER) && number.is_some(),
+                )
+            }
+            LOG_QTHRESHOLD => {
+                has_qthreshold = true;
+                let number = read_nla_be_u16(value);
+                (
+                    "queue_threshold",
+                    number.map(|number| number.to_string()),
+                    raw_kind == (LOG_QTHRESHOLD | NLA_F_NET_BYTEORDER) && number.is_some(),
+                )
+            }
+            LOG_LEVEL => {
+                has_level = true;
+                let number = read_nla_be_u32(value);
+                let text = number.map(log_level_name);
+                (
+                    "level",
+                    text,
+                    raw_kind == (LOG_LEVEL | NLA_F_NET_BYTEORDER)
+                        && number.is_some_and(|number| number <= 8),
+                )
+            }
+            LOG_FLAGS => {
+                has_flags = true;
+                let flags = read_nla_be_u32(value);
+                (
+                    "flags",
+                    flags.map(|flags| format!("0x{flags:08x}")),
+                    raw_kind == (LOG_FLAGS | NLA_F_NET_BYTEORDER)
+                        && flags.is_some_and(|flags| flags & !NF_LOG_MASK == 0),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    // The kernel dump serializes one of these modes. NFLOG accepts queue
+    // fields but not LOG flags; LOG accepts level/flags but not queue fields.
+    let mode_valid = has_group ^ has_level;
+    let fields_valid = if has_group {
+        !has_level && !has_flags
+    } else if has_level {
+        !has_group && !has_snaplen && !has_qthreshold
+    } else {
+        false
+    };
+    if !mode_valid || !fields_valid {
+        complete = false;
+        for attribute in output.iter_mut() {
+            let kind = attribute.kind & NLA_TYPE_MASK;
+            if (has_group && matches!(kind, LOG_LEVEL | LOG_FLAGS))
+                || (has_level && matches!(kind, LOG_GROUP | LOG_SNAPLEN | LOG_QTHRESHOLD))
+            {
+                attribute.recognized = false;
+            }
+        }
+    }
+    complete
+}
+
+fn log_level_name(level: u32) -> String {
+    let name = match level {
+        0 => "emerg",
+        1 => "alert",
+        2 => "crit",
+        3 => "err",
+        4 => "warning",
+        5 => "notice",
+        6 => "info",
+        7 => "debug",
+        8 => "audit",
+        _ => return format!("unknown ({level})"),
+    };
+    format!("{name} ({level})")
+}
+
+fn read_nla_string(value: &DefaultNla, maximum_bytes: usize) -> Option<String> {
+    let length = value.value_len();
+    if length == 0 || length > maximum_bytes {
+        return None;
+    }
+    let mut bytes = vec![0; length];
+    value.emit_value(&mut bytes);
+    if bytes.last() != Some(&0) || bytes[..length - 1].contains(&0) {
+        return None;
+    }
+    let text = std::str::from_utf8(&bytes[..length - 1]).ok()?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
 fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
     if value.value_len() != 4 {
         return None;
@@ -1135,6 +1290,15 @@ fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
     let mut bytes = [0; 4];
     value.emit_value(&mut bytes);
     Some(u32::from_be_bytes(bytes))
+}
+
+fn read_nla_be_u16(value: &DefaultNla) -> Option<u16> {
+    if value.value_len() != 2 {
+        return None;
+    }
+    let mut bytes = [0; 2];
+    value.emit_value(&mut bytes);
+    Some(u16::from_be_bytes(bytes))
 }
 
 fn read_nla_u8(value: &DefaultNla) -> Option<u8> {
@@ -1528,6 +1692,166 @@ mod tests {
         ]);
         assert!(!unexpected_tcp_code.decoded);
         assert!(!unexpected_tcp_code.attributes[1].recognized);
+    }
+
+    #[test]
+    fn log_expression_projects_syslog_and_nflog_modes_in_source_order() {
+        let syslog = Expressions::Other {
+            expression_type: "log".into(),
+            attributes: vec![
+                DefaultNla::new(2, b"LSG fixture: \0".to_vec()),
+                DefaultNla::new(5 | NLA_F_NET_BYTEORDER, 6_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(6 | NLA_F_NET_BYTEORDER, 0x25_u32.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("log".into(), &syslog);
+        assert!(projection.decoded);
+        assert_eq!(
+            projection
+                .attributes
+                .iter()
+                .map(|attribute| attribute.field.as_str())
+                .collect::<Vec<_>>(),
+            ["prefix", "level", "flags"]
+        );
+        assert_eq!(
+            projection.attributes[0].value.as_deref(),
+            Some("LSG fixture: ")
+        );
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("info (6)"));
+        assert_eq!(
+            projection.attributes[2].value.as_deref(),
+            Some("0x00000025")
+        );
+
+        let nflog = Expressions::Other {
+            expression_type: "log".into(),
+            attributes: vec![
+                DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 0x1234_u16.to_be_bytes().to_vec()),
+                DefaultNla::new(3 | NLA_F_NET_BYTEORDER, 4096_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 64_u16.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("log".into(), &nflog);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("4660"));
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("4096"));
+        assert_eq!(projection.attributes[2].value.as_deref(), Some("64"));
+
+        let mut wire = vec![0; syslog.buffer_len()];
+        syslog.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("log".into())).unwrap();
+        assert_eq!(
+            project_expression("log".into(), &parsed),
+            projection_for_log_source_order()
+        );
+    }
+
+    fn projection_for_log_source_order() -> ExpressionProjection {
+        project_expression(
+            "log".into(),
+            &Expressions::Other {
+                expression_type: "log".into(),
+                attributes: vec![
+                    DefaultNla::new(2, b"LSG fixture: \0".to_vec()),
+                    DefaultNla::new(5 | NLA_F_NET_BYTEORDER, 6_u32.to_be_bytes().to_vec()),
+                    DefaultNla::new(6 | NLA_F_NET_BYTEORDER, 0x25_u32.to_be_bytes().to_vec()),
+                ],
+            },
+        )
+    }
+
+    #[test]
+    fn log_expression_rejects_unknown_duplicate_malformed_and_conflicting_fields() {
+        let project = |attributes| {
+            project_expression(
+                "log".into(),
+                &Expressions::Other {
+                    expression_type: "log".into(),
+                    attributes,
+                },
+            )
+        };
+        let level = || DefaultNla::new(5 | NLA_F_NET_BYTEORDER, 4_u32.to_be_bytes().to_vec());
+
+        let duplicate = project(vec![level(), level()]);
+        assert!(!duplicate.decoded);
+        assert!(!duplicate.attributes[1].recognized);
+
+        let unknown = project(vec![level(), DefaultNla::new(99, vec![0xaa])]);
+        assert!(!unknown.decoded);
+        assert_eq!(unknown.attributes[1].field, "unknown");
+        assert_eq!(unknown.attributes[1].value, None);
+
+        let wrong_byte_order = project(vec![DefaultNla::new(5, 4_u32.to_ne_bytes().to_vec())]);
+        assert!(!wrong_byte_order.decoded);
+        assert!(!wrong_byte_order.attributes[0].recognized);
+
+        let unknown_level = project(vec![DefaultNla::new(
+            5 | NLA_F_NET_BYTEORDER,
+            99_u32.to_be_bytes().to_vec(),
+        )]);
+        assert!(!unknown_level.decoded);
+        assert_eq!(
+            unknown_level.attributes[0].value.as_deref(),
+            Some("unknown (99)")
+        );
+
+        let unsupported_flags = project(vec![
+            level(),
+            DefaultNla::new(6 | NLA_F_NET_BYTEORDER, 0x10_u32.to_be_bytes().to_vec()),
+        ]);
+        assert!(!unsupported_flags.decoded);
+        assert!(!unsupported_flags.attributes[1].recognized);
+
+        let malformed_prefix = project(vec![DefaultNla::new(2, b"missing nul".to_vec()), level()]);
+        assert!(!malformed_prefix.decoded);
+        assert!(!malformed_prefix.attributes[0].recognized);
+
+        for prefix in [
+            b"embedded\0nul\0".to_vec(),
+            vec![b'a'; 128],
+            vec![0xff, 0],
+            b"control\n\0".to_vec(),
+        ] {
+            let invalid_prefix = project(vec![DefaultNla::new(2, prefix), level()]);
+            assert!(!invalid_prefix.decoded);
+            assert!(!invalid_prefix.attributes[0].recognized);
+            assert_eq!(invalid_prefix.attributes[0].value, None);
+        }
+
+        let malformed_group = project(vec![DefaultNla::new(1 | NLA_F_NET_BYTEORDER, vec![1])]);
+        assert!(!malformed_group.decoded);
+        assert!(!malformed_group.attributes[0].recognized);
+
+        let group_with_log_flags = project(vec![
+            DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 1_u16.to_be_bytes().to_vec()),
+            DefaultNla::new(6 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+        ]);
+        assert!(!group_with_log_flags.decoded);
+        assert!(!group_with_log_flags.attributes[1].recognized);
+
+        let conflicting_modes = project(vec![
+            DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 1_u16.to_be_bytes().to_vec()),
+            level(),
+        ]);
+        assert!(!conflicting_modes.decoded);
+        assert!(
+            conflicting_modes
+                .attributes
+                .iter()
+                .all(|attribute| !attribute.recognized)
+        );
+
+        let queue_field_in_syslog = project(vec![
+            level(),
+            DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 1_u16.to_be_bytes().to_vec()),
+        ]);
+        assert!(!queue_field_in_syslog.decoded);
+        assert!(!queue_field_in_syslog.attributes[1].recognized);
+
+        let missing_mode = project(vec![]);
+        assert!(!missing_mode.decoded);
     }
 
     #[test]

@@ -718,7 +718,7 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject'],
+        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject', 'log'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
@@ -740,6 +740,11 @@ try {
           { name: 'reject', decoded: true, attributes: [
             { kind: 16385, field: 'reject_type', value: 'icmpx_unreachable (2)', recognized: true },
             { kind: 2, field: 'icmp_code', value: '3', recognized: true },
+          ] },
+          { name: 'log', decoded: true, attributes: [
+            { kind: 2, field: 'prefix', value: 'synthetic: ', recognized: true },
+            { kind: 16389, field: 'level', value: 'warning (4)', recognized: true },
+            { kind: 16390, field: 'flags', value: '0x00000005', recognized: true },
           ] },
         ],
         attributes: [],
@@ -955,6 +960,7 @@ try {
   await page.getByText('counter(bytes=4294967297; packets=8589934594)', { exact: false }).waitFor();
   await page.getByText('immediate(verdict=jump; chain=accepted; chain_id=4294967295)', { exact: false }).waitFor();
   await page.getByText('reject(reject_type=icmpx_unreachable (2); icmp_code=3)', { exact: false }).waitFor();
+  await page.getByText('log(prefix=synthetic: ; level=warning (4); flags=0x00000005)', { exact: false }).waitFor();
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
@@ -972,6 +978,7 @@ try {
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
   await take(page, 'nftables-reject-synthetic-1440x900.png');
+  await take(page, 'nftables-log-synthetic-1440x900.png');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
   await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
@@ -1037,6 +1044,7 @@ try {
   await page.locator('.routing-table tbody tr').first().scrollIntoViewIfNeeded();
   await page.waitForTimeout(100);
   await take(page, 'nftables-reject-synthetic-390x844.png');
+  await take(page, 'nftables-log-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
