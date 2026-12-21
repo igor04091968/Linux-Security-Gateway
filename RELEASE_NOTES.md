@@ -1,4 +1,17 @@
-# LSG 0.3.11 — local release-program increment
+# LSG 0.3.12 — local release-program increment
+
+## Included in 0.3.12
+
+- Read-only `immediate` expression projection exposes supported nftables verdict codes and chain name/ID references in source order.
+- Unknown or duplicate fields, unknown verdicts, missing codes, and jump/goto without a target stay OPAQUE/PARTIAL; complete rule semantics and Apply remain unavailable.
+
+## Verification
+
+To be filled after the 0.3.12 CI, browser and clean-package gates complete.
+
+FR-02 and the release remain PARTIAL. Live Netfilter reads are still subject to local kernel permission. No host firewall, route, interface, service or namespace was changed.
+
+## Earlier increment: 0.3.11
 
 ## Included in 0.3.11
 

@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.12: nested nftables `immediate` verdicts expose recognized verdict codes and chain name/ID references in source order; missing targets, duplicate/unknown fields and unsupported codes remain OPAQUE/PARTIAL.
 - Version 0.3.11: nftables rules now expose bounded typed NAT mode/family/register/flags and 64-bit byte/packet counter fields. Unknown, duplicate, malformed and truncated fields remain OPAQUE/PARTIAL; register values are not evaluated as packet addresses.
 - Version 0.3.10: the typed nftables projection decodes the supported interval `KEY_END` value, retains its bounded hex bytes and renders a range. Unknown nested values, duplicate attributes and oversized values still produce OPAQUE/PARTIAL.
 - Version 0.3.9: agent stores bounded typed set/map attributes and set elements, including key/data bytes, verdict-map references, flags, timeout and expiration. Unknown, repeated, nested, or truncated values remain visible as OPAQUE/PARTIAL. IPC is protocol v8; API search includes set content and the browser fixture verifies verdict-map rendering.

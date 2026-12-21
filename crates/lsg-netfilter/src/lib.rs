@@ -15,6 +15,7 @@ use netlink_packet_netfilter::{
         Bitwise, ChainMessage, Cmp, DataAttribute, ExpressionAttribute, Expressions, Immediate,
         ListAttribute, Lookup, Meta, MetaKey, NfTablesMessage, Operator, Payload, Register,
         RuleAttribute, RuleMessage, SetElementList, SetElementMessage, SetMessage, TableMessage,
+        Verdict, VerdictAttribute,
     },
 };
 
@@ -737,6 +738,10 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
         }
         Expressions::Immediate(values) => {
             for value in values {
+                if let Immediate::Data(DataAttribute::Verdict(items)) = value {
+                    projection_complete &= project_verdict_attributes(items, &mut attributes);
+                    continue;
+                }
                 let (field, text, recognized) = match value {
                     Immediate::Unspecified => ("unspecified", None, true),
                     Immediate::DestinationRegister(v) => {
@@ -854,6 +859,76 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
         name: bounded_name,
         decoded: projection_complete && attributes.iter().all(|attribute| attribute.recognized),
         attributes,
+    }
+}
+
+fn project_verdict_attributes(
+    values: &[VerdictAttribute],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen_code = false;
+    let mut seen_chain = false;
+    let mut seen_chain_id = false;
+    let mut code = None;
+    let mut has_chain_reference = false;
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let (kind, field, text, valid) = match value {
+            VerdictAttribute::Unspecified => (0, "unspecified", None, false),
+            VerdictAttribute::Code(value) => {
+                let duplicate = seen_code;
+                seen_code = true;
+                code = Some(*value);
+                let (text, known) = verdict_name(*value);
+                (1, "verdict", Some(text), known && !duplicate)
+            }
+            VerdictAttribute::Chain(value) => {
+                let duplicate = seen_chain;
+                seen_chain = true;
+                has_chain_reference = true;
+                let (value, bounded) = bounded_text(value, 255);
+                let valid = !duplicate && bounded && !value.is_empty();
+                (2, "chain", Some(value), valid)
+            }
+            VerdictAttribute::ChainId(value) => {
+                let duplicate = seen_chain_id;
+                seen_chain_id = true;
+                has_chain_reference = true;
+                (3, "chain_id", Some(value.to_string()), !duplicate)
+            }
+            VerdictAttribute::Other(value) => (value.kind(), "unknown", None, false),
+            _ => (value.kind(), "unknown", None, false),
+        };
+        complete &= push_expr_attribute(output, kind, field, text, valid);
+        complete &= valid;
+    }
+    complete &= seen_code;
+    if matches!(code, Some(Verdict::Jump | Verdict::Goto)) && !has_chain_reference {
+        complete = false;
+    }
+    complete
+}
+
+fn verdict_name(verdict: Verdict) -> (String, bool) {
+    match verdict {
+        Verdict::Continue => ("continue".into(), true),
+        Verdict::Break => ("break".into(), true),
+        Verdict::Jump => ("jump".into(), true),
+        Verdict::Goto => ("goto".into(), true),
+        Verdict::Return => ("return".into(), true),
+        Verdict::Other(code) => match code {
+            0 => ("drop".into(), true),
+            1 => ("accept".into(), true),
+            2 => ("stolen".into(), true),
+            3 => ("queue".into(), true),
+            4 => ("repeat".into(), true),
+            5 => ("stop".into(), true),
+            other => (format!("unknown ({other})"), false),
+        },
+        other => {
+            let code: u32 = other.into();
+            (format!("unknown ({code})"), false)
+        }
     }
 }
 
@@ -1303,6 +1378,97 @@ mod tests {
                     .map(|_| DefaultNla::new(99, vec![]))
                     .collect(),
             },
+        );
+        assert!(!too_many.decoded);
+        assert_eq!(too_many.attributes.len(), MAX_EXPRESSION_ATTRIBUTES);
+    }
+
+    #[test]
+    fn immediate_verdict_keeps_action_and_chain_references_in_wire_order() {
+        let expression =
+            Expressions::Immediate(vec![Immediate::Data(DataAttribute::Verdict(vec![
+                VerdictAttribute::Code(Verdict::Jump),
+                VerdictAttribute::Chain("accepted".into()),
+                VerdictAttribute::ChainId(u32::MAX),
+            ]))]);
+        let mut wire = vec![0; expression.buffer_len()];
+        expression.emit(&mut wire);
+        let decoded = Expressions::parse_with_param(&wire, Some("immediate".into())).unwrap();
+        let projection = project_expression("immediate".into(), &decoded);
+
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes.len(), 3);
+        assert_eq!(projection.attributes[0].field, "verdict");
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("jump"));
+        assert_eq!(projection.attributes[1].field, "chain");
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("accepted"));
+        assert_eq!(projection.attributes[2].field, "chain_id");
+        assert_eq!(
+            projection.attributes[2].value.as_deref(),
+            Some("4294967295")
+        );
+    }
+
+    #[test]
+    fn immediate_verdict_maps_standard_kernel_codes_and_keeps_unknowns_partial() {
+        for (verdict, expected) in [
+            (Verdict::Other(0), "drop"),
+            (Verdict::Other(1), "accept"),
+            (Verdict::Other(2), "stolen"),
+            (Verdict::Other(3), "queue"),
+            (Verdict::Other(4), "repeat"),
+            (Verdict::Other(5), "stop"),
+            (Verdict::Continue, "continue"),
+            (Verdict::Break, "break"),
+            (Verdict::Return, "return"),
+        ] {
+            let (name, known) = verdict_name(verdict);
+            assert!(known);
+            assert_eq!(name, expected);
+        }
+
+        let missing_target = project_expression(
+            "immediate".into(),
+            &Expressions::Immediate(vec![Immediate::Data(DataAttribute::Verdict(vec![
+                VerdictAttribute::Code(Verdict::Goto),
+            ]))]),
+        );
+        assert!(!missing_target.decoded);
+
+        let duplicate_and_unknown = project_expression(
+            "immediate".into(),
+            &Expressions::Immediate(vec![Immediate::Data(DataAttribute::Verdict(vec![
+                VerdictAttribute::Code(Verdict::Jump),
+                VerdictAttribute::Code(Verdict::Return),
+                VerdictAttribute::Chain("safe".into()),
+                VerdictAttribute::Other(DefaultNla::new(99, vec![0xaa])),
+            ]))]),
+        );
+        assert!(!duplicate_and_unknown.decoded);
+        assert_eq!(duplicate_and_unknown.attributes.len(), 4);
+        assert!(!duplicate_and_unknown.attributes[1].recognized);
+        assert!(!duplicate_and_unknown.attributes[3].recognized);
+        assert_eq!(duplicate_and_unknown.attributes[3].value, None);
+
+        let unknown_code = project_expression(
+            "immediate".into(),
+            &Expressions::Immediate(vec![Immediate::Data(DataAttribute::Verdict(vec![
+                VerdictAttribute::Code(Verdict::Other(77)),
+            ]))]),
+        );
+        assert!(!unknown_code.decoded);
+        assert_eq!(
+            unknown_code.attributes[0].value.as_deref(),
+            Some("unknown (77)")
+        );
+
+        let too_many = project_expression(
+            "immediate".into(),
+            &Expressions::Immediate(vec![Immediate::Data(DataAttribute::Verdict(
+                (0..MAX_EXPRESSION_ATTRIBUTES + 1)
+                    .map(|_| VerdictAttribute::Other(DefaultNla::new(99, vec![])))
+                    .collect(),
+            ))]),
         );
         assert!(!too_many.decoded);
         assert_eq!(too_many.attributes.len(), MAX_EXPRESSION_ATTRIBUTES);

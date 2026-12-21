@@ -686,7 +686,7 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'nat', 'counter'],
+        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
@@ -699,6 +699,11 @@ try {
           { name: 'counter', decoded: true, attributes: [
             { kind: 1, field: 'bytes', value: '4294967297', recognized: true },
             { kind: 2, field: 'packets', value: '8589934594', recognized: true },
+          ] },
+          { name: 'immediate', decoded: true, attributes: [
+            { kind: 1, field: 'verdict', value: 'jump', recognized: true },
+            { kind: 2, field: 'chain', value: 'accepted', recognized: true },
+            { kind: 3, field: 'chain_id', value: '4294967295', recognized: true },
           ] },
         ],
         attributes: [],
@@ -749,6 +754,7 @@ try {
   await page.getByText('cmp(data=hex:fixture) [OPAQUE]', { exact: false }).waitFor();
   await page.getByText('nat(type=snat (0); family=ipv4 (2); address_register_min=Reg1 (1); flags=0x00000003)', { exact: false }).waitFor();
   await page.getByText('counter(bytes=4294967297; packets=8589934594)', { exact: false }).waitFor();
+  await page.getByText('immediate(verdict=jump; chain=accepted; chain_id=4294967295)', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');

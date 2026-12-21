@@ -2,14 +2,14 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.11
+**Latest implementation version:** 0.3.12
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
 ## Baseline and drift
 
-The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD when this continuation resumed was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
+The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. At the start of the program, actual HEAD was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. Later FR-02 increments through 0.3.11 ended at documentation commit `1689a327ab8caad2f542556bc439de718e437e9f`, the baseline for 0.3.12. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
 
-The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Version 0.3.9 adds bounded typed nftables set/map projection; version 0.3.10 adds bounded interval endpoints; version 0.3.11 projects limited NAT expression fields and per-rule counters. See the [set/map](FR02_SET_PROJECTION_IMPLEMENTATION.md), [interval-set](FR02_INTERVAL_SET_IMPLEMENTATION.md), and [NAT/counter](FR02_NAT_COUNTER_IMPLEMENTATION.md) reports.
+The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Versions 0.3.9–0.3.11 add bounded set/map, interval, NAT and counter projections; version 0.3.12 adds nested rule verdict fields. See the [set/map](FR02_SET_PROJECTION_IMPLEMENTATION.md), [interval-set](FR02_INTERVAL_SET_IMPLEMENTATION.md), [NAT/counter](FR02_NAT_COUNTER_IMPLEMENTATION.md), and [verdict](FR02_VERDICT_IMPLEMENTATION.md) reports.
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
@@ -39,7 +39,11 @@ Version 0.3.10 projects a recognized single `KEY_END` data value to the already-
 
 Version 0.3.11 recognizes a constrained subset of `nat` and `counter` expression attributes. NAT projection exposes SNAT/DNAT type, IPv4/IPv6 family, register identifiers and bounded flags. Counter projection keeps kernel `u64` packet/byte values as decimal strings. Neither feature evaluates register flow, translated addresses, full NAT semantics, or named counter objects. Duplicate, malformed, absent-required, unsupported and truncated fields remain incomplete; IPC remains v8.
 
+Version 0.3.12 projects supported nested `immediate` verdict codes, chain names, and chain IDs through the existing DTO. Unsupported codes, duplicate or unknown fields, missing verdicts and jump/goto without a target remain OPAQUE/PARTIAL. This does not trace register values or compute the rule-set control-flow result.
+
 ## Verification
+
+Version 0.3.12 verification passed. The full CI completed with exit 0 and 142 Rust tests; the independent runtime reads were denied by local permissions. See [the focused report](FR02_VERDICT_IMPLEMENTATION.md).
 
 The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
 
@@ -54,6 +58,8 @@ The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Versi
 - `cargo audit`: no vulnerable dependency finding; one allowed unmaintained-crate warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
 
 Version 0.3.11 verification: the full `scripts/ci.sh` completed with exit 0. All 140 workspace tests passed, along with strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, `cargo audit`, package validation, browser tests and HTTPS regression. The final mobile browser capture was repeated after a scroll-position adjustment and passed; one subsequent aggregate CI attempt was terminated with signal 15 during the slow security test group, with no test failure reported. The browser fixture displayed typed NAT fields and wide counters at 1440×900 and 390×844. Ten local read-only Netfilter cycles and the independent `nft` oracle returned `PermissionDenied`; this verifies fail-closed behavior only, so FR-02 remains PARTIAL. `cargo audit` found no known vulnerabilities and retained the existing `paste 1.0.15` advisory.
+
+Version 0.3.12 verification: full `scripts/ci.sh` completed with exit 0 and 142 workspace tests passed. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, `cargo audit`, DEB validation, Playwright and HTTPS regression passed. The desktop synthetic browser fixture shows verdict, target chain and chain ID. The mobile capture was also checked; the wide inventory table requires horizontal scrolling to reach expression details, tracked as remaining responsive UI work. Ten local nftables reads returned `PermissionDenied` in 22–54 ms each; the independent `nft` oracle was also denied. This confirms fail-closed behavior but does not validate live nftables records. Audit found no known vulnerable dependencies and retained the `paste 1.0.15` unmaintained-crate warning. The clean-source package rebuild is recorded after the 0.3.12 implementation commit.
 
 The clean-source Ubuntu 24.04 amd64 package and manifest were rebuilt from implementation commit `ac99172b8b5f4ff31e4899aee5091157b3905d62` (`source_tree_dirty=false`) and checksum-validated. The DEB SHA-256 is `84dd97f74e74b3c7b7eaef2c5f84a7121ff4719babf29f2f2c88406ba0e1c739`; the SPDX SBOM SHA-256 is `8e94c654d3819d20635c1fc4185eef036966c0cfc61cc2ceb26c34aa52a35cf0`. The package is unsigned and was not installed.
 
@@ -77,6 +83,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md)
 - [FR-02 interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md)
 - [FR-02 NAT/counter projection report](FR02_NAT_COUNTER_IMPLEMENTATION.md)
+- [FR-02 verdict projection report](FR02_VERDICT_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Prior-version SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.7/`
