@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.23
+**Latest implementation version:** 0.3.24
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), 0.3.17 (connlimit), 0.3.18 (ct_helper), 0.3.19 (reject), 0.3.20 (LOG/NFLOG), 0.3.21 (queue), 0.3.22 (`ct`), and 0.3.23 (`objref`). Version 0.3.23 full `scripts/ci.sh` passed: 169 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency audit and DEB validation. Ten nftables and ten conntrack runtime cycles returned `PermissionDenied`; successful live data remains unverified. The audit retains one unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The clean-source Ubuntu 24.04 amd64 package from `7ed27b6df315ffd0ad368a739ae73c0282ff711f` records `source_tree_dirty=false`; DEB SHA-256 `aa95c9a7eaa6b40c94ae0210776f3bfd200a31a7d7cfdc1d385e5c4a217b50c8`, SPDX SBOM SHA-256 `e7ad919dd92c391a0838fc1eedb2cd872d6823da85a65200171936a07b2934bb`, and `SHA256SUMS` verified. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The current increment, 0.3.24, adds bounded nftables `fib` expression projection and fails closed for unhandled future typed expression variants. Full `scripts/ci.sh` passed with 171 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The CI package was built from a dirty tree and is not a release artifact. A clean-source Ubuntu 24.04 amd64 0.3.24 package, SBOM, and checksum evidence is recorded after the documentation commit. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -16,6 +16,14 @@ The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Ver
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
+
+Version 0.3.24 code is committed as `14bc1ae710cace39caa6e8260b00e08295bb5b3d`, from baseline `d4ccff59b91f889fbea75f7d73d9ecc35c41fa72`. Its implementation report records the fixtures, screenshots, runtime limitation, and full CI result.
+
+## Version 0.3.24 increment
+
+The nftables `fib` projection validates BE32 destination-register, result, and flags attributes against the Linux v6.12 dump representation. Unknown, malformed, repeated, or incompatible values remain visible and partial. A new typed expression enum variant is also incomplete until explicitly handled. The work does not execute a FIB lookup or infer a packet path; IPC v8 and the fixed read-only request path are unchanged.
+
+Verification passed with 171 workspace tests, fmt, strict Rust/WASM Clippy, release/WASM build, dependency-boundary checks, audit, package validation, browser checks, and HTTPS regression. The two screenshots use a synthetic fixture. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live decoding remains NOT TESTED. Clean-source package hashes are recorded in [the FR-02 report](FR02_FIB_IMPLEMENTATION.md) after the docs commit. No host network or service state changed.
 
 ## Implemented in this increment
 

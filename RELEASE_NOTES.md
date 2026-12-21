@@ -1,3 +1,13 @@
+# LSG 0.3.24 — local release-program increment
+
+## Included in 0.3.24
+
+Adds bounded typed projection for nftables `fib` expressions. The destination register, result enum and flags are decoded with Linux v6.12 wire widths and byte order. Unknown or duplicate attributes, malformed values, unsupported flags, and kernel-incompatible combinations remain OPAQUE/PARTIAL. Future typed expression variants also fail closed until a projector is added. IPC v8 and the shared read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 171 workspace Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live decoding remains unverified, so FR-02 and the release remain PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-fib-expression-synthetic-*.png`.
+
+The CI package was assembled from a dirty source tree and is not a release artifact. A clean-source Ubuntu 24.04 amd64 DEB/SBOM and verified checksums are recorded in the implementation report after the docs commit. The package is unsigned and was not installed.
+
 # LSG 0.3.23 — local release-program increment
 
 ## Included in 0.3.23
