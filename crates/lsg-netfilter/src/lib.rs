@@ -799,36 +799,7 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             }
         }
         Expressions::Payload(values) => {
-            for value in values {
-                let (field, text, recognized) = match value {
-                    Payload::Unspecified => ("unspecified", None, true),
-                    Payload::DestinationRegister(v) => {
-                        ("destination_register", Some(format_register(*v)), true)
-                    }
-                    Payload::Base(v) => ("base", Some(v.to_string()), true),
-                    Payload::Offset(v) => ("offset", Some(v.to_string()), true),
-                    Payload::Len(v) => ("length", Some(v.to_string()), true),
-                    Payload::SourceRegister(v) => {
-                        ("source_register", Some(format_register(*v)), true)
-                    }
-                    Payload::CsumType(v) => (
-                        "checksum_type",
-                        Some(format!("{v:?}")),
-                        !matches!(
-                            v,
-                            netlink_packet_netfilter::nftables::ChecksumType::Other(_)
-                        ),
-                    ),
-                    Payload::CsumOffset(v) => ("checksum_offset", Some(v.to_string()), true),
-                    Payload::CsumFlags(v) => {
-                        ("checksum_flags", Some(format!("0x{:x}", v.bits())), true)
-                    }
-                    Payload::Other(_) => ("unknown", None, false),
-                    _ => ("unknown", None, false),
-                };
-                projection_complete &=
-                    push_expr_attribute(&mut attributes, value.kind(), field, text, recognized);
-            }
+            projection_complete &= project_payload_expression(values, &mut attributes);
         }
         Expressions::Unknown(values) => {
             for value in values {
@@ -944,6 +915,184 @@ fn project_verdict_attributes(
         complete = false;
     }
     complete
+}
+
+fn project_payload_expression(
+    values: &[Payload],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 9];
+    let mut base = None;
+    let mut offset = None;
+    let mut len = None;
+    let mut dreg = None;
+    let mut sreg = None;
+    let mut checksum_type = None;
+    let mut checksum_offset = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let kind = value.kind();
+        let duplicate = seen
+            .get_mut(kind as usize)
+            .map(|present| {
+                let duplicate = *present;
+                *present = true;
+                duplicate
+            })
+            .unwrap_or(true);
+        let (field, text, valid) = match value {
+            Payload::Unspecified => ("unspecified", None, false),
+            Payload::DestinationRegister(register) => {
+                dreg = Some(*register);
+                (
+                    "destination_register",
+                    Some(format_register(*register)),
+                    payload_register_id_supported(*register),
+                )
+            }
+            Payload::SourceRegister(register) => {
+                sreg = Some(*register);
+                (
+                    "source_register",
+                    Some(format_register(*register)),
+                    payload_register_id_supported(*register),
+                )
+            }
+            Payload::Base(value) => {
+                base = Some(*value);
+                let (name, known) = payload_base_name(*value);
+                ("base", Some(name), known)
+            }
+            Payload::Offset(value) => {
+                offset = Some(*value);
+                ("offset", Some(value.to_string()), *value <= u8::MAX as u32)
+            }
+            Payload::Len(value) => {
+                len = Some(*value);
+                (
+                    "length",
+                    Some(value.to_string()),
+                    (1..=u8::MAX as u32).contains(value),
+                )
+            }
+            Payload::CsumType(value) => {
+                checksum_type = Some(*value);
+                (
+                    "checksum_type",
+                    Some(format!("{value:?}")),
+                    !matches!(
+                        value,
+                        netlink_packet_netfilter::nftables::ChecksumType::Other(_)
+                    ),
+                )
+            }
+            Payload::CsumOffset(value) => {
+                checksum_offset = Some(*value);
+                (
+                    "checksum_offset",
+                    Some(value.to_string()),
+                    *value <= u8::MAX as u32,
+                )
+            }
+            Payload::CsumFlags(flags) => (
+                "checksum_flags",
+                Some(format!("0x{:x}", flags.bits())),
+                flags.bits() & !1 == 0,
+            ),
+            Payload::Other(_) => ("unknown", None, false),
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, kind, field, text, valid);
+        complete &= valid;
+    }
+
+    let mode_valid = dreg.is_some() ^ sreg.is_some();
+    complete &= mode_valid;
+    if let Some(length) = len {
+        if let Some(register) = dreg {
+            let fits = payload_register_fits(register, length);
+            complete &= fits;
+            if !fits {
+                if let Some(attribute) = output.iter_mut().find(|attribute| {
+                    attribute.kind == 1 && attribute.field == "destination_register"
+                }) {
+                    attribute.recognized = false;
+                }
+            }
+        }
+        if let Some(register) = sreg {
+            let fits = payload_register_fits(register, length);
+            complete &= fits;
+            if !fits {
+                if let Some(attribute) = output
+                    .iter_mut()
+                    .find(|attribute| attribute.kind == 5 && attribute.field == "source_register")
+                {
+                    attribute.recognized = false;
+                }
+            }
+        }
+    } else {
+        complete = false;
+    }
+    let checksum_fields_present = checksum_type.is_some()
+        || checksum_offset.is_some()
+        || values
+            .iter()
+            .any(|value| matches!(value, Payload::CsumFlags(_)));
+    if dreg.is_some() && checksum_fields_present {
+        complete = false;
+        for attribute in output.iter_mut().filter(|attribute| {
+            matches!(attribute.kind, 6..=8)
+                && matches!(
+                    attribute.field.as_str(),
+                    "checksum_type" | "checksum_offset" | "checksum_flags"
+                )
+        }) {
+            attribute.recognized = false;
+        }
+    }
+    complete &= base.is_some() && offset.is_some();
+    complete &= len.is_some_and(|value| (1..=u8::MAX as u32).contains(&value));
+    complete &= offset.is_some_and(|value| value <= u8::MAX as u32);
+
+    if matches!(
+        checksum_type,
+        Some(netlink_packet_netfilter::nftables::ChecksumType::Sctp)
+    ) {
+        complete &= base == Some(2) && checksum_offset == Some(8);
+    }
+    complete
+}
+
+fn payload_base_name(base: u32) -> (String, bool) {
+    match base {
+        0 => ("link_layer_header".into(), true),
+        1 => ("network_header".into(), true),
+        2 => ("transport_header".into(), true),
+        3 => ("inner_header".into(), true),
+        4 => ("tunnel_header".into(), true),
+        value => (format!("unknown ({value})"), false),
+    }
+}
+
+fn payload_register_fits(register: Register, len: u32) -> bool {
+    let register: u32 = register.into();
+    if !(1..=u8::MAX as u32).contains(&len) {
+        return false;
+    }
+    match register {
+        1..=4 => len <= 16,
+        8..=23 => len <= 64 - (register - 8) * 4,
+        _ => false,
+    }
+}
+
+fn payload_register_id_supported(register: Register) -> bool {
+    let register: u32 = register.into();
+    (1..=4).contains(&register) || (8..=23).contains(&register)
 }
 
 fn verdict_name(verdict: Verdict) -> (String, bool) {
@@ -2492,11 +2641,91 @@ mod tests {
 
         let payload = project_expression(
             "payload".into(),
-            &Expressions::Payload(vec![Payload::Base(1), Payload::Offset(12), Payload::Len(2)]),
+            &Expressions::Payload(vec![
+                Payload::DestinationRegister(Register::Reg32_00),
+                Payload::Base(1),
+                Payload::Offset(12),
+                Payload::Len(2),
+            ]),
         );
         assert!(payload.decoded);
-        assert_eq!(payload.attributes.len(), 3);
-        assert_eq!(payload.attributes[1].value.as_deref(), Some("12"));
+        assert_eq!(payload.attributes.len(), 4);
+        assert_eq!(payload.attributes[2].value.as_deref(), Some("12"));
+        assert_eq!(
+            payload.attributes[1].value.as_deref(),
+            Some("network_header")
+        );
+    }
+
+    #[test]
+    fn payload_projection_validates_register_windows_modes_and_checksum_selectors() {
+        let valid_sctp = project_expression(
+            "payload".into(),
+            &Expressions::Payload(vec![
+                Payload::SourceRegister(Register::Reg1),
+                Payload::Base(2),
+                Payload::Offset(0),
+                Payload::Len(12),
+                Payload::CsumType(netlink_packet_netfilter::nftables::ChecksumType::Sctp),
+                Payload::CsumOffset(8),
+                Payload::CsumFlags(
+                    netlink_packet_netfilter::nftables::ChecksumFlags::L4PseudoHeader,
+                ),
+            ]),
+        );
+        assert!(valid_sctp.decoded);
+
+        let last_reg32_window = project_expression(
+            "payload".into(),
+            &Expressions::Payload(vec![
+                Payload::DestinationRegister(Register::Reg32_15),
+                Payload::Base(1),
+                Payload::Offset(0),
+                Payload::Len(4),
+            ]),
+        );
+        assert!(last_reg32_window.decoded);
+
+        for invalid in [
+            vec![
+                Payload::DestinationRegister(Register::Reg32_15),
+                Payload::Base(1),
+                Payload::Offset(0),
+                Payload::Len(5),
+            ],
+            vec![
+                Payload::DestinationRegister(Register::Verdict),
+                Payload::Base(1),
+                Payload::Offset(0),
+                Payload::Len(4),
+            ],
+            vec![
+                Payload::DestinationRegister(Register::Reg1),
+                Payload::SourceRegister(Register::Reg2),
+                Payload::Base(1),
+                Payload::Offset(0),
+                Payload::Len(4),
+            ],
+            vec![
+                Payload::SourceRegister(Register::Reg1),
+                Payload::Base(1),
+                Payload::Offset(0),
+                Payload::Len(4),
+                Payload::CsumType(netlink_packet_netfilter::nftables::ChecksumType::Sctp),
+                Payload::CsumOffset(0),
+            ],
+            vec![
+                Payload::DestinationRegister(Register::Reg1),
+                Payload::Base(9),
+                Payload::Offset(0),
+                Payload::Len(4),
+            ],
+        ] {
+            assert!(
+                !project_expression("payload".into(), &Expressions::Payload(invalid)).decoded,
+                "invalid payload projection must remain opaque/partial"
+            );
+        }
     }
 
     #[test]

@@ -718,10 +718,16 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder'],
+        expressions: ['meta', 'cmp', 'payload', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
+          { name: 'payload', decoded: true, attributes: [
+            { kind: 1, field: 'destination_register', value: 'Reg32_00 (8)', recognized: true },
+            { kind: 2, field: 'base', value: 'network_header', recognized: true },
+            { kind: 3, field: 'offset', value: '12', recognized: true },
+            { kind: 4, field: 'length', value: '4', recognized: true },
+          ] },
           { name: 'nat', decoded: true, attributes: [
             { kind: 1, field: 'type', value: 'snat (0)', recognized: true },
             { kind: 2, field: 'family', value: 'ipv4 (2)', recognized: true },
@@ -1004,6 +1010,7 @@ try {
   await page.getByRole('heading', { level: 1, name: 'Read-only Discovery' }).waitFor();
   await page.getByText('meta(key=Iifname)', { exact: false }).waitFor();
   await page.getByText('cmp(data=hex:fixture) [OPAQUE]', { exact: false }).waitFor();
+  await page.getByText('payload(destination_register=Reg32_00 (8); base=network_header; offset=12; length=4)', { exact: false }).waitFor();
   await page.getByText('nat(type=snat (0); family=ipv4 (2); address_register_min=Reg1 (1); flags=0x00000003)', { exact: false }).waitFor();
   await page.getByText('counter(bytes=4294967297; packets=8589934594)', { exact: false }).waitFor();
   await page.getByText('immediate(verdict=jump; chain=accepted; chain_id=4294967295)', { exact: false }).waitFor();
@@ -1043,6 +1050,7 @@ try {
   await take(page, 'nftables-limit-quota-expression-synthetic-1440x900.png');
   await take(page, 'nftables-masq-redir-synthetic-1440x900.png');
   await take(page, 'nftables-byteorder-synthetic-1440x900.png');
+  await take(page, 'nftables-payload-synthetic-1440x900.png');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
   await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
@@ -1116,6 +1124,7 @@ try {
   await take(page, 'nftables-limit-quota-expression-synthetic-390x844.png');
   await take(page, 'nftables-masq-redir-synthetic-390x844.png');
   await take(page, 'nftables-byteorder-synthetic-390x844.png');
+  await take(page, 'nftables-payload-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
