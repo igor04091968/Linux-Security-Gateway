@@ -864,6 +864,12 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("fib", "fib") => {
                 projection_complete &= project_fib_expression(values, &mut attributes);
             }
+            ("limit", "limit") => {
+                projection_complete &= project_limit_expression(values, &mut attributes);
+            }
+            ("quota", "quota") => {
+                projection_complete &= project_quota_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -1312,7 +1318,7 @@ fn project_queue_expression(
     const FLAG_MASK: u16 = FLAG_BYPASS | FLAG_CPU_FANOUT;
 
     let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
-    let mut seen = [false; 5];
+    let mut seen = [false; 6];
     let mut queue_number = None;
     let mut queue_total = None;
     let mut queue_flags = None;
@@ -1438,7 +1444,7 @@ fn project_conntrack_expression(
     const CT_SREG: u16 = 4;
 
     let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
-    let mut seen = [false; 5];
+    let mut seen = [false; 6];
     let mut key = None;
     let mut direction = None;
     let mut has_dreg = false;
@@ -1821,6 +1827,190 @@ fn project_fib_expression(
     complete
 }
 
+fn project_limit_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_limit_dump emits these BE scalars for both packet and
+    // byte limits. RATE and UNIT are u64; BURST, TYPE, and FLAGS are u32.
+    const RATE: u16 = 1;
+    const UNIT: u16 = 2;
+    const BURST: u16 = 3;
+    const LIMIT_TYPE: u16 = 4;
+    const FLAGS: u16 = 5;
+    const PAD: u16 = 6;
+    const FLAG_INVERT: u32 = 1;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 5];
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        if kind == PAD {
+            let valid = raw_kind == PAD && value.value_len() == 0;
+            complete &= push_expr_attribute(output, raw_kind, "padding", None, valid);
+            complete &= valid;
+            continue;
+        }
+
+        let duplicate = if (RATE..=FLAGS).contains(&kind) {
+            let index = kind as usize - 1;
+            let duplicate = seen[index];
+            seen[index] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            RATE => {
+                let number = read_nla_be_u64(value);
+                let valid = number.is_some_and(|number| number != 0);
+                ("rate", number.map(|number| number.to_string()), valid)
+            }
+            UNIT => {
+                let number = read_nla_be_u64(value);
+                let valid =
+                    number.is_some_and(|number| number.checked_mul(1_000_000_000).is_some());
+                (
+                    "unit_seconds",
+                    number.map(|number| number.to_string()),
+                    valid,
+                )
+            }
+            BURST => {
+                let number = read_nla_be_u32(value);
+                (
+                    "burst",
+                    number.map(|number| number.to_string()),
+                    number.is_some(),
+                )
+            }
+            LIMIT_TYPE => {
+                let number = read_nla_be_u32(value);
+                let text = number.map(|number| match number {
+                    0 => "packets (0)".to_owned(),
+                    1 => "bytes (1)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                ("limit_type", text, number.is_some_and(|number| number <= 1))
+            }
+            FLAGS => {
+                let number = read_nla_be_u32(value);
+                let text = number.map(|number| {
+                    if number & FLAG_INVERT != 0 {
+                        format!("0x{number:08x} (inverted)")
+                    } else {
+                        format!("0x{number:08x}")
+                    }
+                });
+                (
+                    "flags",
+                    text,
+                    number.is_some_and(|number| number & !FLAG_INVERT == 0),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = raw_kind == (kind | NLA_F_NET_BYTEORDER) && !duplicate && valid;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen.iter().all(|present| *present);
+    complete
+}
+
+fn project_quota_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_quota_dump emits the configured byte limit, the
+    // consumed counter, and flags. DEPLETED is runtime state, not an action.
+    const BYTES: u16 = 1;
+    const FLAGS: u16 = 2;
+    const CONSUMED: u16 = 3;
+    const PAD: u16 = 4;
+    const FLAG_INVERT: u32 = 1;
+    const FLAG_DEPLETED: u32 = 1 << 1;
+    const MAX_QUOTA: u64 = i64::MAX as u64;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 4];
+    let mut quota = None;
+    let mut consumed = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        if kind == PAD {
+            let valid = raw_kind == PAD && value.value_len() == 0;
+            complete &= push_expr_attribute(output, raw_kind, "padding", None, valid);
+            complete &= valid;
+            continue;
+        }
+
+        let duplicate = if (BYTES..=CONSUMED).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            BYTES => {
+                quota = read_nla_be_u64(value);
+                (
+                    "bytes",
+                    quota.map(|number| number.to_string()),
+                    quota.is_some_and(|number| number <= MAX_QUOTA),
+                )
+            }
+            FLAGS => {
+                let number = read_nla_be_u32(value);
+                let text = number.map(|number| {
+                    let mut names = Vec::new();
+                    if number & FLAG_INVERT != 0 {
+                        names.push("inverted");
+                    }
+                    if number & FLAG_DEPLETED != 0 {
+                        names.push("depleted");
+                    }
+                    if names.is_empty() {
+                        format!("0x{number:08x}")
+                    } else {
+                        format!("0x{number:08x} ({})", names.join(","))
+                    }
+                });
+                (
+                    "flags",
+                    text,
+                    number.is_some_and(|number| number & !(FLAG_INVERT | FLAG_DEPLETED) == 0),
+                )
+            }
+            CONSUMED => {
+                consumed = read_nla_be_u64(value);
+                (
+                    "consumed_bytes",
+                    consumed.map(|number| number.to_string()),
+                    consumed.is_some(),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = raw_kind == (kind | NLA_F_NET_BYTEORDER) && !duplicate && valid;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[BYTES as usize] && seen[FLAGS as usize] && seen[CONSUMED as usize];
+    complete &= quota.is_some_and(|number| number <= MAX_QUOTA)
+        && consumed
+            .zip(quota)
+            .is_some_and(|(used, limit)| used <= limit);
+    complete
+}
+
 fn fib_result_name(result: u32) -> Option<&'static str> {
     Some(match result {
         1 => "oif",
@@ -1868,6 +2058,15 @@ fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
     let mut bytes = [0; 4];
     value.emit_value(&mut bytes);
     Some(u32::from_be_bytes(bytes))
+}
+
+fn read_nla_be_u64(value: &DefaultNla) -> Option<u64> {
+    if value.value_len() != 8 {
+        return None;
+    }
+    let mut bytes = [0; 8];
+    value.emit_value(&mut bytes);
+    Some(u64::from_be_bytes(bytes))
 }
 
 fn read_nla_be_u16(value: &DefaultNla) -> Option<u16> {
@@ -2901,6 +3100,194 @@ mod tests {
 
         let missing = project(vec![be32(1, 1), be32(2, 2)]);
         assert!(!missing.decoded);
+    }
+
+    #[test]
+    fn limit_and_quota_expressions_preserve_kernel_fields_order_padding_and_wide_values() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let be64 = |kind: u16, value: u64| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let limit = Expressions::Other {
+            expression_type: "limit".into(),
+            attributes: vec![
+                DefaultNla::new(6, vec![]),
+                be64(1, 4_294_967_297),
+                DefaultNla::new(6, vec![]),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 1),
+                be32(5, 1),
+            ],
+        };
+        let projection = project_expression("limit".into(), &limit);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[1].field, "rate");
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("4294967297")
+        );
+        assert_eq!(projection.attributes[3].field, "unit_seconds");
+        assert_eq!(projection.attributes[4].value.as_deref(), Some("5"));
+        assert_eq!(projection.attributes[5].value.as_deref(), Some("bytes (1)"));
+        assert_eq!(
+            projection.attributes[6].value.as_deref(),
+            Some("0x00000001 (inverted)")
+        );
+        let mut wire = vec![0; limit.buffer_len()];
+        limit.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("limit".into())).unwrap();
+        assert_eq!(project_expression("limit".into(), &parsed), projection);
+
+        let quota = Expressions::Other {
+            expression_type: "quota".into(),
+            attributes: vec![
+                DefaultNla::new(4, vec![]),
+                be64(1, 8_589_934_594),
+                DefaultNla::new(4, vec![]),
+                be64(3, 4_294_967_297),
+                be32(2, 3),
+            ],
+        };
+        let projection = project_expression("quota".into(), &quota);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[1].field, "bytes");
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("8589934594")
+        );
+        assert_eq!(projection.attributes[3].field, "consumed_bytes");
+        assert_eq!(
+            projection.attributes[3].value.as_deref(),
+            Some("4294967297")
+        );
+        assert_eq!(
+            projection.attributes[4].value.as_deref(),
+            Some("0x00000003 (inverted,depleted)")
+        );
+        let mut wire = vec![0; quota.buffer_len()];
+        quota.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("quota".into())).unwrap();
+        assert_eq!(project_expression("quota".into(), &parsed), projection);
+    }
+
+    #[test]
+    fn limit_and_quota_reject_unknown_duplicate_malformed_and_inconsistent_fields() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let be64 = |kind: u16, value: u64| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project_limit = |attributes| {
+            project_expression(
+                "limit".into(),
+                &Expressions::Other {
+                    expression_type: "limit".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid_limit = || {
+            vec![
+                be64(1, 100),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 0),
+                be32(5, 0),
+            ]
+        };
+
+        let mut duplicate = valid_limit();
+        duplicate.push(be32(5, 0));
+        assert!(!project_limit(duplicate).decoded);
+        assert!(
+            !project_limit(vec![
+                DefaultNla::new(1, 100_u64.to_be_bytes().to_vec()),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 0),
+                be32(5, 0),
+            ])
+            .decoded
+        );
+        assert!(
+            !project_limit(vec![
+                be64(1, 0),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 0),
+                be32(5, 0)
+            ])
+            .decoded
+        );
+        assert!(
+            !project_limit(vec![
+                be64(1, 100),
+                be64(2, u64::MAX),
+                be32(3, 5),
+                be32(4, 0),
+                be32(5, 0)
+            ])
+            .decoded
+        );
+        assert!(
+            !project_limit(vec![
+                be64(1, 100),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 2),
+                be32(5, 0)
+            ])
+            .decoded
+        );
+        assert!(
+            !project_limit(vec![
+                be64(1, 100),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 0),
+                be32(5, 2)
+            ])
+            .decoded
+        );
+        let mut unknown = valid_limit();
+        unknown.push(DefaultNla::new(99, vec![1]));
+        assert!(!project_limit(unknown).decoded);
+        assert!(
+            !project_limit(vec![
+                DefaultNla::new(6, vec![1]),
+                be64(1, 100),
+                be64(2, 60),
+                be32(3, 5),
+                be32(4, 0),
+                be32(5, 0)
+            ])
+            .decoded
+        );
+
+        let project_quota = |attributes| {
+            project_expression(
+                "quota".into(),
+                &Expressions::Other {
+                    expression_type: "quota".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid_quota = || vec![be64(1, 100), be32(2, 0), be64(3, 90)];
+        let mut duplicate = valid_quota();
+        duplicate.push(be64(1, 100));
+        assert!(!project_quota(duplicate).decoded);
+        assert!(!project_quota(vec![be64(1, 100), be32(2, 4), be64(3, 90)]).decoded);
+        assert!(!project_quota(vec![be64(1, 100), be32(2, 0), be64(3, 101)]).decoded);
+        assert!(!project_quota(vec![be64(1, i64::MAX as u64 + 1), be32(2, 0), be64(3, 0)]).decoded);
+        let mut unknown = valid_quota();
+        unknown.push(DefaultNla::new(99, vec![1]));
+        assert!(!project_quota(unknown).decoded);
+        assert!(!project_quota(vec![be64(1, 100), be32(2, 0)]).decoded);
     }
 
     #[test]
