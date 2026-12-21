@@ -8,6 +8,10 @@ Full `scripts/ci.sh` passed with 177 Rust tests, strict Clippy, release/WASM bui
 
 The clean-source Ubuntu 24.04 amd64 package and SPDX SBOM hashes are pinned in `COMPATIBILITY_MATRIX.md`. The package is unsigned and was not installed.
 
+# LSG 0.3.26 — local release-program increment
+
+Adds bounded nftables `masq` and `redir` projections. Their distinct NLA layouts preserve ordered attributes, optional flags, and protocol-register pairs without treating register IDs as port values. Unknown, duplicate, malformed, or incomplete fields remain opaque/partial. IPC v8 and the shared read-only transport are unchanged. Full CI passed with 175 Rust tests; local nftables and conntrack reads remained `PermissionDenied`, so successful live collection was not verified. See `FR02_MASQ_REDIR_IMPLEMENTATION.md`.
+
 # LSG 0.3.25 — local release-program increment
 
 ## Included in 0.3.25
