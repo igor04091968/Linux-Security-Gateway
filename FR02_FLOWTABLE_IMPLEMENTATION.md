@@ -24,9 +24,9 @@ The collector uses the existing shared Netlink receive path and fixed `NFT_MSG_G
 
 Focused offline tests cover multiple device references, hook metadata, flags, u32/u64 boundaries, nonzero nested padding, reserved `PAD` attributes, duplicate and unknown fields, malformed lengths and widths, device-limit behavior, and complete-versus-partial collector status. The browser fixture carries a synthetic flowtable through the existing API response and UI.
 
-`scripts/ci.sh` passed with exit 0 and 146 workspace tests. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, package validation, Playwright and HTTPS regression passed. `cargo audit` found no known vulnerable dependency and retained the allowed unmaintained `paste 1.0.15` warning (`RUSTSEC-2024-0436`).
+`scripts/ci.sh` passed with exit 0 and 146 workspace tests. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, package validation, Playwright and HTTPS regression passed. `cargo audit` found no known vulnerable dependency and retained the allowed unmaintained `paste 1.0.15` warning (`RUSTSEC-2024-0436`). The clean-source Ubuntu 24.04 amd64 package was rebuilt from commit `f2c9ba94725dee71652627dfe6ddfaebb4a3f2ab`; its manifest records `source_tree_dirty=false`. The DEB SHA-256 is `526b337df0904a6f8b1601b641318c1575d55a5c21303558a879750e8fdb4540` and SPDX SBOM SHA-256 is `cb58a987c7074bc9bf4da182bd6973faee6c737429cd9ea12c2c19d2690837ee`. The package is unsigned and was not installed.
 
-Ten local unprivileged nftables reads returned structured `PermissionDenied` in 23–48 ms; the independent `nft` oracle was also denied. These cycles confirm fail-closed handling only; no live flowtable record was read. Synthetic flowtable screenshots were reviewed at 1440×900 and 390×844 in `docs/evidence/`. The clean-source package rebuild follows the implementation commit.
+Ten local unprivileged nftables reads returned structured `PermissionDenied` in 23–48 ms; the independent `nft` oracle was also denied. These cycles confirm fail-closed handling only; no live flowtable record was read. Synthetic flowtable screenshots were reviewed at 1440×900 and 390×844 in `docs/evidence/`.
 
 ## Limits
 

@@ -45,7 +45,7 @@ Version 0.3.13 projects bounded flowtable names, tables, handles, hook metadata,
 
 ## Verification
 
-Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; nftables runtime reads were denied by local permissions. See the [focused report](FR02_FLOWTABLE_IMPLEMENTATION.md). Clean-source package evidence is added after the implementation commit.
+Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; nftables runtime reads were denied by local permissions. See the [focused report](FR02_FLOWTABLE_IMPLEMENTATION.md). A clean-source package was rebuilt from documentation commit `f2c9ba94725dee71652627dfe6ddfaebb4a3f2ab`; its manifest records `source_tree_dirty=false`. The Ubuntu 24.04 amd64 DEB SHA-256 is `526b337df0904a6f8b1601b641318c1575d55a5c21303558a879750e8fdb4540`, and SPDX SBOM SHA-256 is `cb58a987c7074bc9bf4da182bd6973faee6c737429cd9ea12c2c19d2690837ee`. The package is unsigned and not installed.
 
 The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
 
@@ -65,7 +65,7 @@ Version 0.3.12 verification: full `scripts/ci.sh` completed with exit 0 and 142 
 
 The clean-source Ubuntu 24.04 amd64 package and manifest were rebuilt from implementation commit `971d95153477dbd24bfa49324c6af89185fd3401` (`source_tree_dirty=false`) and checksum-validated. The 0.3.12 DEB SHA-256 is `ae89303eac1ac99ad74c7df765f52fedb7c2204077959846aa50a54ffa17a9b4`; the SPDX SBOM SHA-256 is `295136f9f00765dbbb930f6e5d1e2341cf53529254fecf03ab9b5733698aa928`. The package is unsigned and was not installed. Historical 0.3.11 artifacts are under `target/release-artifacts/0.3.11/`.
 
-The 0.3.8–0.3.10 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest artifacts are under `target/release-artifacts/0.3.11/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
+The 0.3.8–0.3.13 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest artifacts are under `target/release-artifacts/0.3.13/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
 ## Release gate
 

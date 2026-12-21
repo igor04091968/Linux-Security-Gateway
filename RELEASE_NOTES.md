@@ -9,7 +9,7 @@
 
 `scripts/ci.sh` passed with exit 0 and 146 Rust tests. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, audit, package validation, Playwright and HTTPS regression passed. Ten local unprivileged nftables reads and the independent `nft` oracle returned `PermissionDenied`; live flowtable data remains unverified. Synthetic desktop and mobile screenshots are under `docs/evidence/`.
 
-The in-CI Ubuntu 24.04 amd64 package was built from a dirty source tree and is not a release artifact. A clean-source package rebuild follows the implementation commit. FR-02 and the release remain PARTIAL. The projection does not prove hardware offload is active or interpret packet flow. No host firewall, route, interface, service or namespace was changed.
+The CI package was built from a dirty source tree and is not a release artifact. A clean-source Ubuntu 24.04 amd64 package was rebuilt from commit `f2c9ba94725dee71652627dfe6ddfaebb4a3f2ab` (`source_tree_dirty=false`); DEB SHA-256 is `526b337df0904a6f8b1601b641318c1575d55a5c21303558a879750e8fdb4540`, SPDX SBOM SHA-256 is `cb58a987c7074bc9bf4da182bd6973faee6c737429cd9ea12c2c19d2690837ee`. Package validation passed; the unsigned package was not installed. FR-02 and the release remain PARTIAL. The projection does not prove hardware offload is active or interpret packet flow. No host firewall, route, interface, service or namespace was changed.
 
 ## Earlier increment: 0.3.12
 
