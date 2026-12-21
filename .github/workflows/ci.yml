@@ -3,6 +3,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -15,6 +18,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install ripgrep
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ripgrep
       - uses: Swatinem/rust-cache@v2
       - name: Install pinned Trunk
         run: cargo install trunk --version 0.21.14 --locked

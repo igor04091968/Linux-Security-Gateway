@@ -1384,7 +1384,7 @@ fn verify_dummy(password: &str) -> Result<(), SecurityError> {
     use std::sync::OnceLock;
     static DUMMY: OnceLock<Result<String, ()>> = OnceLock::new();
     let hash = DUMMY
-        .get_or_init(|| password_hash("this-is-not-an-account-secret").map_err(|_| ()))
+        .get_or_init(|| password_hash(&random_secret()).map_err(|_| ()))
         .as_ref()
         .map_err(|_| SecurityError::Password)?;
     let _ = password_verify(password, hash)?;
