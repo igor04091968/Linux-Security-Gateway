@@ -1575,6 +1575,25 @@ fn project_stateful_object(record: &mut FirewallRecord, attributes: &[DefaultNla
                                 );
                             }
                         }
+                        Some(3) => {
+                            push_object_attribute(
+                                record,
+                                raw_kind,
+                                "ct_helper_data",
+                                Some("present".into()),
+                                true,
+                            );
+                            if project_stateful_ct_helper_data(record, &bytes).is_err() {
+                                record.opaque = true;
+                                push_object_attribute(
+                                    record,
+                                    raw_kind,
+                                    "ct_helper_data_decode_error",
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
                         Some(4) => {
                             push_object_attribute(
                                 record,
@@ -1680,8 +1699,115 @@ fn stateful_object_type(value: u32) -> (Option<String>, bool) {
         10 => Some("synproxy"),
         _ => None,
     };
-    let supported = matches!(value, 1 | 2 | 4 | 5);
+    let supported = matches!(value, 1 | 2 | 3 | 4 | 5);
     (known.map(str::to_owned), supported)
+}
+
+fn project_stateful_ct_helper_data(record: &mut FirewallRecord, payload: &[u8]) -> Result<(), ()> {
+    const NAME: u16 = 1;
+    const L3PROTO: u16 = 2;
+    const L4PROTO: u16 = 3;
+    const MAX_NAME_BYTES: usize = MAX_SET_FIELD_CHARS;
+
+    let mut seen = Vec::new();
+    let mut name_seen = false;
+    let mut l4_protocol_seen = false;
+    let mut count = 0_usize;
+    parse_nested_nlas(payload, |raw_kind, value| {
+        count += 1;
+        if count > MAX_STATEFUL_OBJECT_ATTRIBUTES {
+            record.opaque = true;
+            return;
+        }
+        let kind = raw_kind & NLA_TYPE_MASK;
+        if seen.contains(&kind) {
+            record.opaque = true;
+        }
+        seen.push(kind);
+        let flags = raw_kind & (NLA_F_NESTED | NLA_F_NET_BYTEORDER);
+        match kind {
+            NAME => {
+                if name_seen || flags != 0 {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "ct_helper_name", None, false);
+                    return;
+                }
+                name_seen = true;
+                match decode_nla_string(value) {
+                    Some(name) if name.len() <= MAX_NAME_BYTES => {
+                        push_object_attribute(record, raw_kind, "ct_helper_name", Some(name), true)
+                    }
+                    _ => {
+                        record.opaque = true;
+                        push_object_attribute(record, raw_kind, "ct_helper_name", None, false);
+                    }
+                }
+            }
+            L3PROTO => {
+                if flags != NLA_F_NET_BYTEORDER || value.len() != 2 {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "ct_helper_l3_protocol", None, false);
+                    return;
+                }
+                let Ok(bytes) = <[u8; 2]>::try_from(value) else {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "ct_helper_l3_protocol", None, false);
+                    return;
+                };
+                let protocol = u16::from_be_bytes(bytes);
+                let (name, recognized) = match protocol {
+                    1 => ("inet".to_owned(), true),
+                    2 => ("ipv4".to_owned(), true),
+                    10 => ("ipv6".to_owned(), true),
+                    value => (format!("unknown_{value}"), false),
+                };
+                record.opaque |= !recognized;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "ct_helper_l3_protocol",
+                    Some(format!("{name} ({protocol})")),
+                    recognized,
+                );
+            }
+            L4PROTO => {
+                if l4_protocol_seen || flags != 0 || value.len() != 1 || value[0] == 0 {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "ct_helper_l4_protocol", None, false);
+                    return;
+                }
+                l4_protocol_seen = true;
+                let protocol = value[0];
+                let label = match protocol {
+                    6 => "tcp".to_owned(),
+                    17 => "udp".to_owned(),
+                    value => format!("protocol_{value}"),
+                };
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "ct_helper_l4_protocol",
+                    Some(format!("{label} ({protocol})")),
+                    true,
+                );
+            }
+            _ => {
+                record.opaque = true;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "unknown_ct_helper_object_attribute",
+                    None,
+                    false,
+                );
+            }
+        }
+    })?;
+    if count > MAX_STATEFUL_OBJECT_ATTRIBUTES || !name_seen || !l4_protocol_seen {
+        record.opaque = true;
+        push_object_attribute(record, 0, "ct_helper_fields_incomplete", None, false);
+    }
+    Ok(())
 }
 
 fn project_stateful_connlimit_data(record: &mut FirewallRecord, payload: &[u8]) -> Result<(), ()> {
@@ -2617,6 +2743,14 @@ mod tests {
         stateful_object_fixture(5, data, b"connection_cap")
     }
 
+    fn stateful_ct_helper_fixture() -> Vec<DefaultNla> {
+        let mut data = Vec::new();
+        data.extend(encoded_nla(1, b"ftp\0"));
+        data.extend(encoded_nla(2 | NLA_F_NET_BYTEORDER, &10_u16.to_be_bytes()));
+        data.extend(encoded_nla(3, &[6]));
+        stateful_object_fixture(3, data, b"ftp_helper")
+    }
+
     #[test]
     fn stateful_counter_object_keeps_big_endian_wide_values_and_order() {
         let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_counter_fixture()));
@@ -2777,6 +2911,24 @@ mod tests {
         }
         assert!(!connlimit_record.opaque, "{connlimit_record:?}");
 
+        let helper = decoded_nft(NfTablesMessage::NewObject(stateful_ct_helper_fixture()));
+        let (helper_record, _) = project_message(&helper, 4).unwrap();
+        assert_eq!(helper_record.name.as_deref(), Some("ftp_helper"));
+        for (field, expected) in [
+            ("object_type", "ct_helper"),
+            ("ct_helper_name", "ftp"),
+            ("ct_helper_l3_protocol", "ipv6 (10)"),
+            ("ct_helper_l4_protocol", "tcp (6)"),
+        ] {
+            assert!(
+                helper_record.attributes.iter().any(|attribute| {
+                    attribute.field == field && attribute.value.as_deref() == Some(expected)
+                }),
+                "missing {field}={expected}: {helper_record:?}"
+            );
+        }
+        assert!(!helper_record.opaque, "{helper_record:?}");
+
         let mut statuses = Vec::new();
         let mut records = Vec::new();
         let mut sets = Vec::new();
@@ -2787,10 +2939,99 @@ mod tests {
             &mut sets,
             &mut element_budget,
             "stateful_objects_and_counters",
-            Ok(vec![quota, limit, connlimit]),
+            Ok(vec![quota, limit, connlimit, helper]),
         );
         assert_eq!(statuses[0].state, FirewallDataState::Complete);
-        assert_eq!(statuses[0].record_count, 3);
+        assert_eq!(statuses[0].record_count, 4);
+    }
+
+    #[test]
+    fn stateful_ct_helper_preserves_missing_optional_l3_protocol() {
+        let mut data = Vec::new();
+        data.extend(encoded_nla(1, b"custom_helper\0"));
+        data.extend(encoded_nla(3, &[17]));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            3,
+            data,
+            b"optional_l3_helper",
+        )));
+        let (record, _) = project_message(&decoded, 1).unwrap();
+        assert!(!record.opaque, "{record:?}");
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "ct_helper_l4_protocol"
+                && attribute.value.as_deref() == Some("udp (17)")
+        }));
+        assert!(
+            !record
+                .attributes
+                .iter()
+                .any(|attribute| attribute.field == "ct_helper_l3_protocol")
+        );
+    }
+
+    #[test]
+    fn stateful_ct_helper_unknown_duplicate_malformed_and_missing_required_values_stay_partial() {
+        let mut unknown_data = nla_payload(&stateful_ct_helper_fixture()[2]);
+        unknown_data.extend(encoded_nla(99, &[7]));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            3,
+            unknown_data,
+            b"unknown_helper_field",
+        )));
+        let (record, _) = project_message(&decoded, 1).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "unknown_ct_helper_object_attribute" && !attribute.recognized
+        }));
+
+        let mut duplicate_data = nla_payload(&stateful_ct_helper_fixture()[2]);
+        duplicate_data.extend(encoded_nla(1, b"second\0"));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            3,
+            duplicate_data,
+            b"duplicate_helper_name",
+        )));
+        let (record, _) = project_message(&decoded, 2).unwrap();
+        assert!(record.opaque, "duplicate helper name remains partial");
+
+        let malformed = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            3,
+            vec![3, 0, 1, 0],
+            b"malformed_helper",
+        )));
+        let (record, _) = project_message(&malformed, 3).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "ct_helper_data_decode_error" && !attribute.recognized
+        }));
+
+        let mut missing_l4 = Vec::new();
+        missing_l4.extend(encoded_nla(1, b"helper_without_l4\0"));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            3,
+            missing_l4,
+            b"missing_l4",
+        )));
+        let (record, _) = project_message(&decoded, 4).unwrap();
+        assert!(
+            record.opaque,
+            "required L4 protocol cannot silently disappear"
+        );
+
+        let mut wrong_l3_byte_order = Vec::new();
+        wrong_l3_byte_order.extend(encoded_nla(1, b"helper_bad_l3\0"));
+        wrong_l3_byte_order.extend(encoded_nla(2, &10_u16.to_be_bytes()));
+        wrong_l3_byte_order.extend(encoded_nla(3, &[6]));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            3,
+            wrong_l3_byte_order,
+            b"bad_l3_byte_order",
+        )));
+        let (record, _) = project_message(&decoded, 5).unwrap();
+        assert!(
+            record.opaque,
+            "L3 protocol without network-order marker is partial"
+        );
     }
 
     #[test]

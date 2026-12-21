@@ -700,7 +700,7 @@ try {
       source: 'synthetic_browser_fixture',
       state: 'partial',
       raw_capture_complete: true,
-      record_count: 8,
+      record_count: 9,
       offset: 0,
       limit: 50,
       statuses: [
@@ -708,7 +708,7 @@ try {
         { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' },
         { subsystem: 'flowtables', state: 'complete', record_count: 1, error_code: null },
         { subsystem: 'chains', state: 'complete', record_count: 1, error_code: null },
-        { subsystem: 'stateful_objects_and_counters', state: 'complete', record_count: 4, error_code: null },
+        { subsystem: 'stateful_objects_and_counters', state: 'complete', record_count: 5, error_code: null },
       ],
       records: [{
         source_order: 0,
@@ -918,6 +918,28 @@ try {
         set_elements: [],
         attribute_kinds: [1, 2, 32772, 5, 6, 3],
         opaque: false,
+      }, {
+        source_order: 8,
+        kind: 'stateful_object',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'ftp_helper_object',
+        handle: '28',
+        expressions: [],
+        expression_details: [],
+        attributes: [
+          { kind: 1, field: 'table', value: 'synthetic_table', recognized: true },
+          { kind: 2, field: 'name', value: 'ftp_helper_object', recognized: true },
+          { kind: 4, field: 'ct_helper_data', value: 'present', recognized: true },
+          { kind: 1, field: 'ct_helper_name', value: 'ftp', recognized: true },
+          { kind: 16386, field: 'ct_helper_l3_protocol', value: 'ipv6 (10)', recognized: true },
+          { kind: 3, field: 'ct_helper_l4_protocol', value: 'tcp (6)', recognized: true },
+          { kind: 3, field: 'object_type', value: 'ct_helper', recognized: true },
+        ],
+        set_elements: [],
+        attribute_kinds: [1, 2, 32772, 5, 6, 3],
+        opaque: false,
       }],
     }),
   }));
@@ -938,6 +960,9 @@ try {
   await page.getByText('limit_rate=72623859790382856', { exact: false }).waitFor();
   await page.getByText('connlimit_limit=16909060', { exact: false }).waitFor();
   await page.getByText('connlimit_inverted=true', { exact: false }).waitFor();
+  await page.getByText('ct_helper_name=ftp', { exact: false }).waitFor();
+  await page.getByText('ct_helper_l3_protocol=ipv6 (10)', { exact: false }).waitFor();
+  await page.getByText('ct_helper_l4_protocol=tcp (6)', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
@@ -952,6 +977,8 @@ try {
   await take(page, 'nftables-stateful-objects-synthetic-1440x900.png');
   await page.locator('.routing-table tbody tr').nth(7).scrollIntoViewIfNeeded();
   await take(page, 'nftables-connlimit-synthetic-1440x900.png');
+  await page.locator('.routing-table tbody tr').nth(8).scrollIntoViewIfNeeded();
+  await take(page, 'nftables-ct-helper-synthetic-1440x900.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
   const mobileTable = page.locator('.table-wrap');
@@ -995,6 +1022,11 @@ try {
   await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await page.waitForTimeout(100);
   await take(page, 'nftables-connlimit-synthetic-390x844.png');
+  const mobileCtHelperRow = page.locator('.routing-table tbody tr').nth(8);
+  await mobileCtHelperRow.scrollIntoViewIfNeeded();
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await page.waitForTimeout(100);
+  await take(page, 'nftables-ct-helper-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
