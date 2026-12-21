@@ -23,12 +23,15 @@ use lsg_netfilter::{
     DecodedMessage, InventoryDump, build_inventory_request, build_set_elements_request,
     decode_dump_datagram,
 };
-use netlink_packet_core::{DefaultNla, NLA_F_NESTED, NLA_F_NET_BYTEORDER, NLA_TYPE_MASK, Nla};
+use netlink_packet_core::{
+    DefaultNla, Emitable, NLA_F_NESTED, NLA_F_NET_BYTEORDER, NLA_TYPE_MASK, Nla,
+};
 use netlink_packet_netfilter::{
     NetfilterMessageInner, NetfilterProtoFamily,
     nftables::{
-        ChainAttribute, DataAttribute, ListAttribute, NfTablesMessage, RuleAttribute, SetAttribute,
-        SetElementAttribute, SetElementList, TableAttribute, Verdict, VerdictAttribute,
+        ChainAttribute, ChainFlags, DataAttribute, Hook, HookNumber, ListAttribute,
+        NfTablesMessage, RuleAttribute, SetAttribute, SetElementAttribute, SetElementList,
+        TableAttribute, Verdict, VerdictAttribute,
     },
 };
 use netlink_sys::protocols::NETLINK_NETFILTER;
@@ -52,6 +55,9 @@ const MAX_SET_FIELD_CHARS: usize = 64;
 const MAX_ATTRIBUTE_KINDS_PER_RECORD: usize = 64;
 const MAX_FLOWTABLE_ATTRIBUTE_BYTES: usize = 8 * 1024;
 const MAX_FLOWTABLE_DEVICES: usize = 32;
+const MAX_CHAIN_HOOK_ATTRIBUTES: usize = 32;
+const MAX_CHAIN_DEVICES: usize = 32;
+const MAX_CHAIN_ATTRIBUTE_BYTES: usize = 8 * 1024;
 const NFTABLES_SUBSYSTEM: u16 = 10;
 static NEXT_SEQUENCE: AtomicU32 = AtomicU32::new(1);
 static NEXT_SNAPSHOT: AtomicU64 = AtomicU64::new(1);
@@ -519,25 +525,7 @@ fn project_message(
         }
         NfTablesMessage::NewChain(value) => {
             record.kind = "chain".into();
-            for attribute in &value.attributes {
-                track_attribute(&mut record, attribute.kind());
-                match attribute {
-                    ChainAttribute::Table(table) => record.table = Some(table.clone()),
-                    ChainAttribute::Name(name) => record.name = Some(name.clone()),
-                    ChainAttribute::Handle(handle) => record.handle = Some(handle.to_string()),
-                    ChainAttribute::Hook(_)
-                    | ChainAttribute::Policy(_)
-                    | ChainAttribute::Use(_)
-                    | ChainAttribute::Type(_)
-                    | ChainAttribute::Counter(_)
-                    | ChainAttribute::Flags(_)
-                    | ChainAttribute::Id(_)
-                    | ChainAttribute::UserData(_)
-                    | ChainAttribute::Other(_)
-                    | ChainAttribute::Unspecified => record.opaque = true,
-                    _ => {}
-                }
-            }
+            project_chain(&mut record, &value.attributes);
         }
         NfTablesMessage::NewRule(value) => {
             record.kind = "rule".into();
@@ -778,6 +766,385 @@ fn project_message(
         _ => return None,
     }
     Some((record, set_key))
+}
+
+fn project_chain(record: &mut FirewallRecord, attributes: &[ChainAttribute]) {
+    const TABLE: u16 = 1;
+    const HANDLE: u16 = 2;
+    const NAME: u16 = 3;
+    const HOOK: u16 = 4;
+    const POLICY: u16 = 5;
+    const USE: u16 = 6;
+    const TYPE: u16 = 7;
+    const COUNTERS: u16 = 8;
+    const PAD: u16 = 9;
+    const FLAGS: u16 = 10;
+    const ID: u16 = 11;
+    let mut seen = Vec::new();
+    let mut has_hook = false;
+    let mut has_policy = false;
+    let mut has_flags = false;
+    let mut is_base = false;
+
+    for attribute in attributes {
+        let raw_kind = attribute.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        track_attribute(record, raw_kind);
+        if seen.contains(&kind) {
+            record.opaque = true;
+        }
+        seen.push(kind);
+
+        if matches!(kind, HOOK | COUNTERS)
+            && attribute_value_len(attribute) > MAX_CHAIN_ATTRIBUTE_BYTES
+        {
+            record.opaque = true;
+            push_object_attribute(
+                record,
+                raw_kind,
+                if kind == HOOK {
+                    "oversized_chain_hook"
+                } else {
+                    "oversized_chain_counters"
+                },
+                None,
+                false,
+            );
+            continue;
+        }
+
+        match attribute {
+            ChainAttribute::Table(table) => {
+                let (table, complete) = bounded_text(table, MAX_SET_FIELD_CHARS);
+                record.table = Some(table.clone());
+                push_object_attribute(record, raw_kind, "table", Some(table), complete);
+            }
+            ChainAttribute::Handle(handle) => {
+                let value = handle.to_string();
+                record.handle = Some(value.clone());
+                push_object_attribute(record, raw_kind, "handle", Some(value), true);
+            }
+            ChainAttribute::Name(name) => {
+                let (name, complete) = bounded_text(name, MAX_SET_FIELD_CHARS);
+                record.name = Some(name.clone());
+                push_object_attribute(record, raw_kind, "name", Some(name), complete);
+            }
+            ChainAttribute::Hook(hooks) => {
+                has_hook = true;
+                push_object_attribute(record, raw_kind, "hook", Some("present".into()), true);
+                project_chain_hook(record, hooks);
+            }
+            ChainAttribute::Policy(value) => {
+                has_policy = true;
+                let label = match value {
+                    0 => Some("drop"),
+                    1 => Some("accept"),
+                    _ => None,
+                };
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "policy_code",
+                    Some(value.to_string()),
+                    label.is_some(),
+                );
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "policy",
+                    label.map(str::to_owned),
+                    label.is_some(),
+                );
+            }
+            ChainAttribute::Use(value) => push_object_attribute(
+                record,
+                raw_kind,
+                "reference_count",
+                Some(value.to_string()),
+                true,
+            ),
+            ChainAttribute::Type(value) => {
+                let known = matches!(value.as_str(), "filter" | "nat" | "route");
+                let (value, complete) = bounded_text(value, MAX_SET_FIELD_CHARS);
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "chain_type",
+                    Some(value),
+                    known && complete,
+                );
+            }
+            ChainAttribute::Counter(values) => {
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "chain_counters",
+                    Some("present".into()),
+                    true,
+                );
+                project_chain_counters(record, raw_kind, values);
+            }
+            ChainAttribute::Flags(flags) => {
+                let bits = flags.bits();
+                has_flags = true;
+                is_base = flags.contains(ChainFlags::Base);
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "flags",
+                    Some(format!("0x{bits:08x}")),
+                    bits & !0x7 == 0,
+                );
+                for (mask, field, label) in [
+                    (0x1, "base_chain", "enabled"),
+                    (0x2, "hardware_offload", "enabled"),
+                    (0x4, "binding", "enabled"),
+                ] {
+                    if bits & mask != 0 {
+                        push_object_attribute(record, raw_kind, field, Some(label.into()), true);
+                    }
+                }
+            }
+            ChainAttribute::Id(value) => push_object_attribute(
+                record,
+                raw_kind,
+                "transaction_id",
+                Some(value.to_string()),
+                true,
+            ),
+            ChainAttribute::UserData(_) => {
+                push_object_attribute(record, raw_kind, "user_data", None, false)
+            }
+            ChainAttribute::Other(value) if kind == PAD => {
+                let padding = nla_payload(value);
+                let valid_padding = raw_kind & (NLA_F_NESTED | NLA_F_NET_BYTEORDER) == 0
+                    && padding.iter().all(|byte| *byte == 0);
+                push_object_attribute(record, raw_kind, "padding", None, valid_padding);
+            }
+            ChainAttribute::Other(_) => {
+                push_object_attribute(record, raw_kind, "unknown_chain_attribute", None, false)
+            }
+            ChainAttribute::Unspecified => {
+                let field = if kind == PAD {
+                    "padding"
+                } else {
+                    "unspecified_chain_attribute"
+                };
+                push_object_attribute(record, raw_kind, field, None, kind == PAD);
+            }
+            _ => {
+                record.opaque = true;
+                push_object_attribute(record, raw_kind, "unknown_chain_attribute", None, false);
+            }
+        }
+        if record.attribute_kinds.len() > MAX_ATTRIBUTE_KINDS_PER_RECORD {
+            record.opaque = true;
+        }
+        if !matches!(
+            kind,
+            TABLE | HANDLE | NAME | HOOK | POLICY | USE | TYPE | COUNTERS | PAD | FLAGS | ID
+        ) {
+            record.opaque = true;
+        }
+    }
+
+    if record.table.is_none() || record.name.is_none() || is_base && !has_hook {
+        record.opaque = true;
+    }
+    if has_policy && !has_hook {
+        record.opaque = true;
+    }
+    if has_flags && has_hook && !is_base {
+        record.opaque = true;
+    }
+}
+
+fn attribute_value_len(attribute: &ChainAttribute) -> usize {
+    match attribute {
+        ChainAttribute::Hook(values) => values
+            .iter()
+            .map(|value| value.buffer_len())
+            .fold(0, usize::saturating_add),
+        ChainAttribute::Counter(values) => values
+            .iter()
+            .map(|value| value.buffer_len())
+            .fold(0, usize::saturating_add),
+        _ => 0,
+    }
+}
+
+fn project_chain_hook(record: &mut FirewallRecord, hooks: &[Hook]) {
+    let mut seen = Vec::new();
+    let mut has_number = false;
+    let mut has_priority = false;
+    let mut device_hook = false;
+    let mut devices = 0_usize;
+
+    for hook in hooks.iter().take(MAX_CHAIN_HOOK_ATTRIBUTES) {
+        let kind = hook.kind() & NLA_TYPE_MASK;
+        if seen.contains(&kind) {
+            record.opaque = true;
+        }
+        seen.push(kind);
+        match hook {
+            Hook::Number(number) => {
+                has_number = true;
+                let device_family = record.family == "netdev";
+                let (value, name, recognized) = chain_hook_number(*number, device_family);
+                device_hook |= device_family;
+                push_object_attribute(record, kind, "hook_number", Some(value), recognized);
+                push_object_attribute(record, kind, "hook_name", Some(name), recognized);
+            }
+            Hook::Priority(value) => {
+                has_priority = true;
+                let signed = i32::from_ne_bytes(value.to_ne_bytes());
+                push_object_attribute(
+                    record,
+                    kind,
+                    "hook_priority",
+                    Some(signed.to_string()),
+                    true,
+                );
+                push_object_attribute(
+                    record,
+                    kind,
+                    "hook_priority_u32",
+                    Some(value.to_string()),
+                    true,
+                );
+            }
+            Hook::NetDeviceName(name) => {
+                devices += 1;
+                push_object_attribute(record, kind, "hook_device", Some(name.clone()), true);
+            }
+            Hook::NetDevices(values) => {
+                if values.len() > MAX_CHAIN_DEVICES {
+                    record.opaque = true;
+                }
+                for value in values.iter().take(MAX_CHAIN_DEVICES) {
+                    devices += 1;
+                    if devices > MAX_CHAIN_DEVICES {
+                        record.opaque = true;
+                        break;
+                    }
+                    let value_kind = value.kind();
+                    if value_kind & NLA_TYPE_MASK != 1
+                        || value_kind & (NLA_F_NESTED | NLA_F_NET_BYTEORDER) != 0
+                        || value.value_len() > MAX_SET_FIELD_CHARS + 1
+                    {
+                        push_object_attribute(
+                            record,
+                            value_kind,
+                            "unknown_hook_device_attribute",
+                            None,
+                            false,
+                        );
+                        continue;
+                    }
+                    let name = decode_nla_string(&nla_payload(value));
+                    push_object_attribute(
+                        record,
+                        value_kind,
+                        "hook_device",
+                        name.clone(),
+                        name.is_some(),
+                    );
+                }
+            }
+            Hook::Other(value) => {
+                push_object_attribute(record, value.kind(), "unknown_hook_attribute", None, false)
+            }
+            Hook::Unspecified => push_object_attribute(record, kind, "hook_padding", None, true),
+            _ => {
+                record.opaque = true;
+                push_object_attribute(record, kind, "unknown_hook_attribute", None, false);
+            }
+        }
+    }
+
+    if hooks.len() > MAX_CHAIN_HOOK_ATTRIBUTES
+        || !has_number
+        || !has_priority
+        || device_hook && devices == 0
+    {
+        record.opaque = true;
+    }
+    if devices > MAX_CHAIN_DEVICES {
+        record.opaque = true;
+    }
+}
+
+fn chain_hook_number(value: HookNumber, device_family: bool) -> (String, String, bool) {
+    let number = match value {
+        HookNumber::Inet(value) => u32::from(value),
+        HookNumber::Dev(value) => u32::from(value),
+        HookNumber::Other(value) => value,
+        _ => return ("unknown".into(), "unknown".into(), false),
+    };
+    let name = if device_family {
+        match number {
+            0 => "ingress",
+            1 => "egress",
+            _ => return (number.to_string(), format!("unknown_{number}"), false),
+        }
+    } else {
+        match number {
+            0 => "prerouting",
+            1 => "input",
+            2 => "forward",
+            3 => "output",
+            4 => "postrouting",
+            5 => "ingress",
+            _ => return (number.to_string(), format!("unknown_{number}"), false),
+        }
+    };
+    (number.to_string(), name.into(), true)
+}
+
+fn project_chain_counters(record: &mut FirewallRecord, kind: u16, values: &[DefaultNla]) {
+    let mut seen_bytes = false;
+    let mut seen_packets = false;
+    for value in values.iter().take(4) {
+        let raw_kind = value.kind();
+        let attribute = raw_kind & NLA_TYPE_MASK;
+        let (field, seen) = match attribute {
+            1 => ("chain_bytes", &mut seen_bytes),
+            2 => ("chain_packets", &mut seen_packets),
+            _ => {
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "unknown_chain_counter_attribute",
+                    None,
+                    false,
+                );
+                continue;
+            }
+        };
+        if *seen || raw_kind & (NLA_F_NESTED | NLA_F_NET_BYTEORDER) != 0 || value.value_len() != 8 {
+            record.opaque = true;
+            push_object_attribute(record, raw_kind, field, None, false);
+            continue;
+        }
+        *seen = true;
+        let bytes = nla_payload(value);
+        let Ok(bytes) = <[u8; 8]>::try_from(bytes.as_slice()) else {
+            record.opaque = true;
+            push_object_attribute(record, raw_kind, field, None, false);
+            continue;
+        };
+        push_object_attribute(
+            record,
+            raw_kind,
+            field,
+            Some(u64::from_be_bytes(bytes).to_string()),
+            true,
+        );
+    }
+    if values.len() > 4 || !seen_bytes || !seen_packets {
+        record.opaque = true;
+        push_object_attribute(record, kind, "chain_counter_pair", None, false);
+    }
 }
 
 fn push_object_attribute(
@@ -1385,12 +1752,22 @@ mod tests {
     use netlink_packet_core::NetlinkMessage;
     use netlink_packet_netfilter::{
         NetfilterHeader,
-        nftables::{SetElementFlags, SetElementMessage, SetFlags, SetMessage},
+        nftables::{
+            ChainMessage, DevHookNumber, Hook, HookNumber, InetHookNumber, SetElementFlags,
+            SetElementMessage, SetFlags, SetMessage,
+        },
     };
 
     fn decoded_nft(message: NfTablesMessage) -> DecodedMessage {
+        decoded_nft_family(message, NetfilterProtoFamily::Inet)
+    }
+
+    fn decoded_nft_family(
+        message: NfTablesMessage,
+        family: NetfilterProtoFamily,
+    ) -> DecodedMessage {
         let payload = netlink_packet_netfilter::NetfilterMessage::new(
-            NetfilterHeader::new(NetfilterProtoFamily::Inet, 0, 0),
+            NetfilterHeader::new(family, 0, 0),
             NetfilterMessageInner::NfTables(message),
         );
         let mut frame = NetlinkMessage::from(payload);
@@ -1444,6 +1821,208 @@ mod tests {
             DefaultNla::new(5, u64::MAX.to_ne_bytes().to_vec()),
             DefaultNla::new(7, 3_u32.to_ne_bytes().to_vec()),
         ]
+    }
+
+    fn chain_fixture() -> ChainMessage {
+        ChainMessage {
+            attributes: vec![
+                ChainAttribute::Table("filter".into()),
+                ChainAttribute::Name("input".into()),
+                ChainAttribute::Handle(u64::MAX),
+                ChainAttribute::Type("filter".into()),
+                ChainAttribute::Flags(ChainFlags::from_bits_retain(0x3)),
+                ChainAttribute::Hook(vec![
+                    Hook::Number(HookNumber::Inet(InetHookNumber::PreRouting)),
+                    Hook::Priority((-50_i32) as u32),
+                    Hook::NetDevices(vec![
+                        DefaultNla::new(1, b"wan-fixture\0".to_vec()),
+                        DefaultNla::new(1, b"lan-fixture\0".to_vec()),
+                    ]),
+                ]),
+                ChainAttribute::Policy(1),
+                ChainAttribute::Counter(vec![
+                    DefaultNla::new(1, u64::MAX.to_be_bytes().to_vec()),
+                    DefaultNla::new(2, 4_294_967_297_u64.to_be_bytes().to_vec()),
+                ]),
+            ],
+        }
+    }
+
+    #[test]
+    fn chain_projection_keeps_base_hook_policy_devices_and_wide_counters() {
+        let decoded = decoded_nft(NfTablesMessage::NewChain(chain_fixture()));
+        let (record, _) = project_message(&decoded, 9).unwrap();
+
+        assert_eq!(record.kind, "chain");
+        assert_eq!(record.table.as_deref(), Some("filter"));
+        assert_eq!(record.name.as_deref(), Some("input"));
+        assert_eq!(record.handle.as_deref(), Some("18446744073709551615"));
+        for (field, expected) in [
+            ("chain_type", "filter"),
+            ("base_chain", "enabled"),
+            ("hook_name", "prerouting"),
+            ("hook_number", "0"),
+            ("hook_priority", "-50"),
+            ("policy", "accept"),
+            ("chain_bytes", "18446744073709551615"),
+            ("chain_packets", "4294967297"),
+        ] {
+            assert!(
+                record.attributes.iter().any(|attribute| {
+                    attribute.field == field && attribute.value.as_deref() == Some(expected)
+                }),
+                "missing {field}={expected}: {record:?}"
+            );
+        }
+        let devices: Vec<_> = record
+            .attributes
+            .iter()
+            .filter(|attribute| attribute.field == "hook_device")
+            .filter_map(|attribute| attribute.value.as_deref())
+            .collect();
+        assert_eq!(devices, ["wan-fixture", "lan-fixture"]);
+        assert!(!record.opaque, "{record:?}");
+
+        let mut statuses = Vec::new();
+        let mut records = Vec::new();
+        let mut sets = Vec::new();
+        let mut element_budget = MAX_SET_ELEMENTS_PER_SNAPSHOT;
+        collect_dump(
+            &mut statuses,
+            &mut records,
+            &mut sets,
+            &mut element_budget,
+            "chains",
+            Ok(vec![decoded]),
+        );
+        assert_eq!(statuses[0].state, FirewallDataState::Complete);
+        assert_eq!(statuses[0].record_count, 1);
+    }
+
+    #[test]
+    fn chain_unknown_duplicate_and_malformed_fields_remain_partial() {
+        let mut chain = chain_fixture();
+        chain
+            .attributes
+            .push(ChainAttribute::Name("duplicate".into()));
+        chain.attributes.push(ChainAttribute::Policy(77));
+        chain
+            .attributes
+            .push(ChainAttribute::Other(DefaultNla::new(99, vec![1, 2, 3])));
+        let decoded = decoded_nft(NfTablesMessage::NewChain(chain));
+        let (record, _) = project_message(&decoded, 1).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "unknown_chain_attribute" && !attribute.recognized
+        }));
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "policy" && attribute.value.is_none() && !attribute.recognized
+        }));
+
+        let mut malformed = chain_fixture();
+        malformed
+            .attributes
+            .retain(|attribute| !matches!(attribute, ChainAttribute::Counter(_)));
+        malformed
+            .attributes
+            .push(ChainAttribute::Counter(vec![DefaultNla::new(
+                1,
+                vec![1, 2, 3],
+            )]));
+        let decoded = decoded_nft(NfTablesMessage::NewChain(malformed));
+        let (record, _) = project_message(&decoded, 2).unwrap();
+        assert!(
+            record.opaque,
+            "malformed or incomplete counters cannot be complete"
+        );
+    }
+
+    #[test]
+    fn chain_unknown_hook_values_and_reserved_padding_are_visible() {
+        let mut chain = chain_fixture();
+        chain
+            .attributes
+            .push(ChainAttribute::Other(DefaultNla::new(9, vec![])));
+        let hook = chain
+            .attributes
+            .iter_mut()
+            .find_map(|attribute| match attribute {
+                ChainAttribute::Hook(hook) => Some(hook),
+                _ => None,
+            })
+            .unwrap();
+        hook.push(Hook::Number(HookNumber::Dev(DevHookNumber::Other(42))));
+        hook.push(Hook::Other(DefaultNla::new(99, vec![9])));
+        let decoded = decoded_nft(NfTablesMessage::NewChain(chain));
+        let (record, _) = project_message(&decoded, 3).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "unknown_hook_attribute" && !attribute.recognized
+        }));
+        assert!(
+            record
+                .attributes
+                .iter()
+                .any(|attribute| { attribute.field == "padding" && attribute.recognized })
+        );
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "hook_name"
+                && attribute.value.as_deref() == Some("unknown_42")
+                && !attribute.recognized
+        }));
+
+        let mut no_device = chain_fixture();
+        let hook = no_device
+            .attributes
+            .iter_mut()
+            .find_map(|attribute| match attribute {
+                ChainAttribute::Hook(hook) => Some(hook),
+                _ => None,
+            })
+            .unwrap();
+        hook.retain(|attribute| !matches!(attribute, Hook::NetDevices(_)));
+        hook[0] = Hook::Number(HookNumber::Dev(DevHookNumber::Ingress));
+        let decoded = decoded_nft_family(
+            NfTablesMessage::NewChain(no_device),
+            NetfilterProtoFamily::NetDev,
+        );
+        let (record, _) = project_message(&decoded, 5).unwrap();
+        assert!(
+            record.opaque,
+            "device hooks without references are incomplete"
+        );
+
+        let mut oversized = chain_fixture();
+        let hook = oversized
+            .attributes
+            .iter_mut()
+            .find_map(|attribute| match attribute {
+                ChainAttribute::Hook(hook) => Some(hook),
+                _ => None,
+            })
+            .unwrap();
+        hook.push(Hook::NetDevices(vec![DefaultNla::new(
+            1,
+            vec![b'x'; MAX_SET_FIELD_CHARS + 2],
+        )]));
+        let decoded = decoded_nft(NfTablesMessage::NewChain(oversized));
+        let (record, _) = project_message(&decoded, 4).unwrap();
+        assert!(record.opaque, "oversized device attributes must be partial");
+    }
+
+    #[test]
+    fn netdev_chain_hook_number_uses_family_when_device_attribute_comes_later() {
+        let decoded = decoded_nft_family(
+            NfTablesMessage::NewChain(chain_fixture()),
+            NetfilterProtoFamily::NetDev,
+        );
+        let (record, _) = project_message(&decoded, 6).unwrap();
+        assert!(!record.opaque, "{record:?}");
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "hook_name"
+                && attribute.value.as_deref() == Some("ingress")
+                && attribute.recognized
+        }));
     }
 
     #[test]

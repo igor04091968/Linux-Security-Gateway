@@ -674,13 +674,14 @@ try {
       source: 'synthetic_browser_fixture',
       state: 'partial',
       raw_capture_complete: true,
-      record_count: 3,
+      record_count: 4,
       offset: 0,
       limit: 50,
       statuses: [
         { subsystem: 'rules', state: 'partial', record_count: 1, error_code: 'opaque_attributes_or_expressions' },
         { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' },
         { subsystem: 'flowtables', state: 'complete', record_count: 1, error_code: null },
+        { subsystem: 'chains', state: 'complete', record_count: 1, error_code: null },
       ],
       records: [{
         source_order: 0,
@@ -772,6 +773,31 @@ try {
         set_elements: [],
         attribute_kinds: [1, 2, 32771, 4, 5, 7],
         opaque: false,
+      }, {
+        source_order: 3,
+        kind: 'chain',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'input-fixture',
+        handle: '18446744073709551615',
+        expressions: [],
+        expression_details: [],
+        attributes: [
+          { kind: 1, field: 'table', value: 'synthetic_table', recognized: true },
+          { kind: 3, field: 'name', value: 'input-fixture', recognized: true },
+          { kind: 7, field: 'chain_type', value: 'filter', recognized: true },
+          { kind: 10, field: 'base_chain', value: 'enabled', recognized: true },
+          { kind: 4, field: 'hook_name', value: 'prerouting', recognized: true },
+          { kind: 4, field: 'hook_priority', value: '-50', recognized: true },
+          { kind: 4, field: 'hook_device', value: 'wan-fixture', recognized: true },
+          { kind: 5, field: 'policy', value: 'accept', recognized: true },
+          { kind: 8, field: 'chain_bytes', value: '4294967297', recognized: true },
+          { kind: 8, field: 'chain_packets', value: '8589934594', recognized: true },
+        ],
+        set_elements: [],
+        attribute_kinds: [1, 3, 7, 10, 32772, 5, 8],
+        opaque: false,
       }],
     }),
   }));
@@ -783,12 +809,16 @@ try {
   await page.getByText('counter(bytes=4294967297; packets=8589934594)', { exact: false }).waitFor();
   await page.getByText('immediate(verdict=jump; chain=accepted; chain_id=4294967295)', { exact: false }).waitFor();
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
+  await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
+  await page.getByText('hook_priority=-50', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
   await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
+  await page.locator('.routing-table tbody tr').nth(3).scrollIntoViewIfNeeded();
+  await take(page, 'nftables-chain-synthetic-1440x900.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
   const mobileTable = page.locator('.table-wrap');
@@ -812,6 +842,11 @@ try {
   await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await page.waitForTimeout(100);
   await take(page, 'nftables-flowtable-synthetic-390x844.png');
+  const mobileChainRow = page.locator('.routing-table tbody tr').nth(3);
+  await mobileChainRow.scrollIntoViewIfNeeded();
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await page.waitForTimeout(100);
+  await take(page, 'nftables-chain-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
