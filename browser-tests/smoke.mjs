@@ -718,7 +718,7 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref'],
+        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
@@ -759,6 +759,11 @@ try {
           { name: 'objref', decoded: true, attributes: [
             { kind: 16385, field: 'object_type', value: 'counter (1)', recognized: true },
             { kind: 2, field: 'object_name', value: 'counter_main', recognized: true },
+          ] },
+          { name: 'fib', decoded: true, attributes: [
+            { kind: 16385, field: 'destination_register', value: 'Reg1 (1)', recognized: true },
+            { kind: 16386, field: 'result', value: 'oifname (2)', recognized: true },
+            { kind: 16387, field: 'flags', value: '0x00000006 (daddr,mark)', recognized: true },
           ] },
         ],
         attributes: [],
@@ -978,6 +983,7 @@ try {
   await page.getByText('queue(queue_number=42; queue_total=3; queue_flags=0x0001 (bypass))', { exact: false }).waitFor();
   await page.getByText('ct(key=src_ip (19); direction=original (0); destination_register=Reg1 (1))', { exact: false }).waitFor();
   await page.getByText('objref(object_type=counter (1); object_name=counter_main)', { exact: false }).waitFor();
+  await page.getByText('fib(destination_register=Reg1 (1); result=oifname (2); flags=0x00000006 (daddr,mark))', { exact: false }).waitFor();
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
@@ -999,6 +1005,7 @@ try {
   await take(page, 'nftables-queue-synthetic-1440x900.png');
   await take(page, 'nftables-ct-expression-synthetic-1440x900.png');
   await take(page, 'nftables-objref-expression-synthetic-1440x900.png');
+  await take(page, 'nftables-fib-expression-synthetic-1440x900.png');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
   await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
@@ -1068,6 +1075,7 @@ try {
   await take(page, 'nftables-queue-synthetic-390x844.png');
   await take(page, 'nftables-ct-expression-synthetic-390x844.png');
   await take(page, 'nftables-objref-expression-synthetic-390x844.png');
+  await take(page, 'nftables-fib-expression-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 

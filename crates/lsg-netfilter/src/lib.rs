@@ -861,6 +861,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("objref", "objref") => {
                 projection_complete &= project_object_reference_expression(values, &mut attributes);
             }
+            ("fib", "fib") => {
+                projection_complete &= project_fib_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -868,7 +871,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
                 }
             }
         },
-        _ => {}
+        // Expressions is non-exhaustive. If a newer packet crate adds a typed
+        // variant, do not accidentally publish an empty successful projection.
+        _ => projection_complete = false,
     }
     ExpressionProjection {
         name: bounded_name,
@@ -1716,6 +1721,144 @@ fn nft_object_type_name(object_type: u32) -> Option<&'static str> {
         10 => "synproxy",
         _ => return None,
     })
+}
+
+fn project_fib_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_fib_dump emits a BE32 register ID, result enum, and flags.
+    const DREG: u16 = 1;
+    const RESULT: u16 = 2;
+    const FLAGS: u16 = 3;
+    const F_SADDR: u32 = 1 << 0;
+    const F_DADDR: u32 = 1 << 1;
+    const F_MARK: u32 = 1 << 2;
+    const F_IIF: u32 = 1 << 3;
+    const F_OIF: u32 = 1 << 4;
+    const F_PRESENT: u32 = 1 << 5;
+    const FLAG_MASK: u32 = F_SADDR | F_DADDR | F_MARK | F_IIF | F_OIF | F_PRESENT;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 4];
+    let mut dreg = None;
+    let mut result = None;
+    let mut flags = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (DREG..=FLAGS).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            DREG => {
+                dreg = read_nla_be_u32(value).map(Register::from);
+                let valid_register =
+                    dreg.is_some_and(|register| !matches!(register, Register::Other(_)));
+                (
+                    "destination_register",
+                    dreg.map(format_register),
+                    raw_kind == (DREG | NLA_F_NET_BYTEORDER) && valid_register,
+                )
+            }
+            RESULT => {
+                result = read_nla_be_u32(value);
+                let label = result.and_then(fib_result_name);
+                (
+                    "result",
+                    result.map(|number| {
+                        label
+                            .map(|label| format!("{label} ({number})"))
+                            .unwrap_or_else(|| format!("unknown ({number})"))
+                    }),
+                    raw_kind == (RESULT | NLA_F_NET_BYTEORDER) && label.is_some(),
+                )
+            }
+            FLAGS => {
+                flags = read_nla_be_u32(value);
+                (
+                    "flags",
+                    flags.map(fib_flags_text),
+                    raw_kind == (FLAGS | NLA_F_NET_BYTEORDER)
+                        && flags.is_some_and(|value| value & !FLAG_MASK == 0),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    let flags_valid = flags.is_some_and(|value| {
+        value != 0
+            && value & !FLAG_MASK == 0
+            && (value & (F_SADDR | F_DADDR)) != (F_SADDR | F_DADDR)
+            && value & (F_SADDR | F_DADDR) != 0
+            && value & (F_IIF | F_OIF) != (F_IIF | F_OIF)
+    });
+    let result_valid = result.is_some_and(|value| (1..=3).contains(&value));
+    let result_flags_valid = match result {
+        Some(1 | 2) => flags.is_some_and(|value| value & F_OIF == 0),
+        Some(3) => true,
+        _ => false,
+    };
+    complete &= seen[DREG as usize] && seen[RESULT as usize] && seen[FLAGS as usize];
+    complete &= dreg.is_some() && result_valid && flags_valid && result_flags_valid;
+
+    if !result_valid || !result_flags_valid {
+        mark_expression_attribute_unrecognized(output, RESULT);
+    }
+    if !flags_valid || !result_flags_valid {
+        mark_expression_attribute_unrecognized(output, FLAGS);
+    }
+    complete
+}
+
+fn fib_result_name(result: u32) -> Option<&'static str> {
+    Some(match result {
+        1 => "oif",
+        2 => "oifname",
+        3 => "addrtype",
+        _ => return None,
+    })
+}
+
+fn fib_flags_text(flags: u32) -> String {
+    let mut names = Vec::new();
+    for (bit, name) in [
+        (1 << 0, "saddr"),
+        (1 << 1, "daddr"),
+        (1 << 2, "mark"),
+        (1 << 3, "iif"),
+        (1 << 4, "oif"),
+        (1 << 5, "present"),
+    ] {
+        if flags & bit != 0 {
+            names.push(name);
+        }
+    }
+    let unknown = flags & !0x3f;
+    if unknown != 0 {
+        names.push("unknown_bits");
+    }
+    format!("0x{flags:08x} ({})", names.join(","))
+}
+
+fn mark_expression_attribute_unrecognized(output: &mut [ExpressionAttributeProjection], kind: u16) {
+    if let Some(attribute) = output
+        .iter_mut()
+        .rev()
+        .find(|attribute| attribute.kind & NLA_TYPE_MASK == kind)
+    {
+        attribute.recognized = false;
+    }
 }
 
 fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
@@ -2659,6 +2802,105 @@ mod tests {
                 .iter()
                 .all(|attribute| !attribute.recognized)
         );
+    }
+
+    #[test]
+    fn fib_expression_projects_register_result_and_lookup_flags() {
+        let expression = Expressions::Other {
+            expression_type: "fib".into(),
+            attributes: vec![
+                DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(2 | NLA_F_NET_BYTEORDER, 2_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(3 | NLA_F_NET_BYTEORDER, 6_u32.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("fib".into(), &expression);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "destination_register");
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("Reg1 (1)"));
+        assert_eq!(projection.attributes[1].field, "result");
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("oifname (2)")
+        );
+        assert_eq!(projection.attributes[2].field, "flags");
+        assert_eq!(
+            projection.attributes[2].value.as_deref(),
+            Some("0x00000006 (daddr,mark)")
+        );
+
+        let mut wire = vec![0; expression.buffer_len()];
+        expression.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("fib".into())).unwrap();
+        assert_eq!(project_expression("fib".into(), &parsed), projection);
+    }
+
+    #[test]
+    fn fib_expression_rejects_unknown_duplicate_invalid_and_malformed_fields() {
+        let project = |attributes| {
+            project_expression(
+                "fib".into(),
+                &Expressions::Other {
+                    expression_type: "fib".into(),
+                    attributes,
+                },
+            )
+        };
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let valid = |result: u32, flags: u32| vec![be32(1, 1), be32(2, result), be32(3, flags)];
+
+        let unknown_result = project(valid(99, 2));
+        assert!(!unknown_result.decoded);
+        assert_eq!(
+            unknown_result.attributes[1].value.as_deref(),
+            Some("unknown (99)")
+        );
+        assert!(!unknown_result.attributes[1].recognized);
+
+        let unknown_attribute = project(vec![
+            be32(1, 1),
+            be32(2, 2),
+            be32(3, 2),
+            DefaultNla::new(99, vec![1]),
+        ]);
+        assert!(!unknown_attribute.decoded);
+        assert!(!unknown_attribute.attributes[3].recognized);
+
+        let duplicate_flags = project(vec![be32(1, 1), be32(2, 2), be32(3, 2), be32(3, 4)]);
+        assert!(!duplicate_flags.decoded);
+        assert!(!duplicate_flags.attributes[3].recognized);
+
+        let wrong_byte_order = project(vec![
+            be32(1, 1),
+            be32(2, 2),
+            DefaultNla::new(3, 2_u32.to_ne_bytes().to_vec()),
+        ]);
+        assert!(!wrong_byte_order.decoded);
+        assert!(!wrong_byte_order.attributes[2].recognized);
+
+        let malformed_register = project(vec![
+            DefaultNla::new(1 | NLA_F_NET_BYTEORDER, vec![0, 0, 0]),
+            be32(2, 2),
+            be32(3, 2),
+        ]);
+        assert!(!malformed_register.decoded);
+        assert!(!malformed_register.attributes[0].recognized);
+
+        for flags in [0, 4, 3, 26, 0x42] {
+            let invalid_flags = project(valid(2, flags));
+            assert!(!invalid_flags.decoded, "flags {flags:#x} must be rejected");
+            assert!(!invalid_flags.attributes[2].recognized);
+        }
+
+        let result_conflict = project(valid(1, 2 | 16));
+        assert!(!result_conflict.decoded);
+        assert!(!result_conflict.attributes[1].recognized);
+        assert!(!result_conflict.attributes[2].recognized);
+
+        let missing = project(vec![be32(1, 1), be32(2, 2)]);
+        assert!(!missing.decoded);
     }
 
     #[test]
