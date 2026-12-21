@@ -840,6 +840,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             expression_type,
             attributes: values,
         } => match (name.as_str(), expression_type.as_str()) {
+            ("byteorder", "byteorder") => {
+                projection_complete &= project_byteorder_expression(values, &mut attributes);
+            }
             ("counter", "counter") => {
                 projection_complete &= project_counter_expression(values, &mut attributes);
             }
@@ -2090,6 +2093,123 @@ fn project_nat_port_expression(
         }
     }
     complete
+}
+
+fn project_byteorder_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_byteorder_dump emits all five required fields as BE32.
+    // Register IDs and lengths describe dataflow; they do not expose values.
+    const SREG: u16 = 1;
+    const DREG: u16 = 2;
+    const OP: u16 = 3;
+    const LEN: u16 = 4;
+    const SIZE: u16 = 5;
+    const MAX_KERNEL_U8: u32 = u8::MAX as u32;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 6];
+    let mut source_register = None;
+    let mut destination_register = None;
+    let mut length = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (SREG..=SIZE).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            SREG => {
+                source_register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "source_register",
+                    source_register.map(format_register),
+                    source_register.is_some_and(|register| {
+                        !matches!(register, Register::Verdict | Register::Other(_))
+                    }),
+                )
+            }
+            DREG => {
+                destination_register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "destination_register",
+                    destination_register.map(format_register),
+                    destination_register.is_some_and(|register| {
+                        !matches!(register, Register::Verdict | Register::Other(_))
+                    }),
+                )
+            }
+            OP => {
+                let operation = read_nla_be_u32(value);
+                let text = operation.map(|number| match number {
+                    0 => "ntoh (0)".to_owned(),
+                    1 => "hton (1)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "operation",
+                    text,
+                    operation.is_some_and(|number| number <= 1),
+                )
+            }
+            LEN => {
+                length = read_nla_be_u32(value);
+                (
+                    "length_bytes",
+                    length.map(|number| number.to_string()),
+                    length.is_some_and(|number| number > 0 && number <= MAX_KERNEL_U8),
+                )
+            }
+            SIZE => {
+                let size = read_nla_be_u32(value);
+                (
+                    "element_size_bytes",
+                    size.map(|number| number.to_string()),
+                    size.is_some_and(|number| matches!(number, 2 | 4 | 8)),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[SREG as usize]
+        && seen[DREG as usize]
+        && seen[OP as usize]
+        && seen[LEN as usize]
+        && seen[SIZE as usize];
+
+    if let Some(valid_length) = length.filter(|value| *value > 0 && *value <= MAX_KERNEL_U8) {
+        for (kind, register) in [(SREG, source_register), (DREG, destination_register)] {
+            if register
+                .is_some_and(|register| !byteorder_register_window_is_valid(register, valid_length))
+            {
+                complete = false;
+                mark_expression_attribute_unrecognized(output, kind);
+            }
+        }
+    }
+
+    complete
+}
+
+fn byteorder_register_window_is_valid(register: Register, length: u32) -> bool {
+    const REGISTER_BANK_BYTES: u32 = 64;
+    let register_id: u32 = register.into();
+    let internal_index = match register_id {
+        1..=4 => register_id * 4,
+        8..=23 => register_id - 4,
+        _ => return false,
+    };
+    internal_index * 4 + length <= REGISTER_BANK_BYTES
 }
 
 fn nat_range_flags_text(flags: u32) -> String {
@@ -3471,6 +3591,111 @@ mod tests {
         );
         assert!(!project("masq", vec![be32(2, 1), be32(2, 2), be32(3, 3)]).decoded);
         assert!(!project("redir", vec![be32(1, u32::MAX), be32(2, 1)]).decoded);
+    }
+
+    #[test]
+    fn byteorder_expression_preserves_required_fields_and_kernel_register_windows() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let expression = Expressions::Other {
+            expression_type: "byteorder".into(),
+            attributes: vec![be32(5, 8), be32(1, 8), be32(4, 3), be32(3, 1), be32(2, 9)],
+        };
+        let projection = project_expression("byteorder".into(), &expression);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "element_size_bytes");
+        assert_eq!(projection.attributes[1].field, "source_register");
+        assert_eq!(projection.attributes[2].field, "length_bytes");
+        assert_eq!(projection.attributes[3].value.as_deref(), Some("hton (1)"));
+        assert_eq!(projection.attributes[4].field, "destination_register");
+        assert_eq!(projection.attributes[2].value.as_deref(), Some("3"));
+
+        // Linux v6.12 accepts lengths that are not a multiple of element size;
+        // the projection reports both wire values without normalizing them.
+        let mut wire = vec![0; expression.buffer_len()];
+        expression.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("byteorder".into())).unwrap();
+        assert_eq!(project_expression("byteorder".into(), &parsed), projection);
+
+        let edge_register_window = Expressions::Other {
+            expression_type: "byteorder".into(),
+            attributes: vec![be32(1, 1), be32(2, 1), be32(3, 0), be32(4, 48), be32(5, 8)],
+        };
+        assert!(project_expression("byteorder".into(), &edge_register_window).decoded);
+
+        for size in [2, 4, 8] {
+            let supported_size = Expressions::Other {
+                expression_type: "byteorder".into(),
+                attributes: vec![
+                    be32(1, 8),
+                    be32(2, 9),
+                    be32(3, 0),
+                    be32(4, 4),
+                    be32(5, size),
+                ],
+            };
+            assert!(project_expression("byteorder".into(), &supported_size).decoded);
+        }
+    }
+
+    #[test]
+    fn byteorder_expression_rejects_unknown_duplicate_malformed_and_invalid_ranges() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "byteorder".into(),
+                &Expressions::Other {
+                    expression_type: "byteorder".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid = || vec![be32(1, 8), be32(2, 9), be32(3, 0), be32(4, 4), be32(5, 4)];
+
+        assert!(!project(vec![be32(1, 8), be32(2, 9), be32(3, 0), be32(4, 4)]).decoded);
+        let mut duplicate = valid();
+        duplicate.push(be32(3, 1));
+        assert!(!project(duplicate).decoded);
+        let mut unknown = valid();
+        unknown.push(DefaultNla::new(99, vec![1]));
+        assert!(!project(unknown).decoded);
+        assert!(
+            !project(vec![
+                DefaultNla::new(1, 8_u32.to_be_bytes().to_vec()),
+                be32(2, 9),
+                be32(3, 0),
+                be32(4, 4),
+                be32(5, 4),
+            ])
+            .decoded
+        );
+        for (op, len, size, sreg, dreg) in [
+            (2, 4, 4, 8, 9),
+            (0, 0, 4, 8, 9),
+            (0, 256, 4, 8, 9),
+            (0, 4, 1, 8, 9),
+            (0, 4, 3, 8, 9),
+            (0, 4, 16, 8, 9),
+            (0, 49, 2, 1, 9),
+            (0, 4, 4, 0, 9),
+            (0, 4, 4, 24, 9),
+            (0, 4, 4, 8, 23),
+        ] {
+            assert!(
+                !project(vec![
+                    be32(1, sreg),
+                    be32(2, dreg),
+                    be32(3, op),
+                    be32(4, len),
+                    be32(5, size),
+                ])
+                .decoded,
+                "invalid byteorder values op={op} len={len} size={size} sreg={sreg} dreg={dreg}"
+            );
+        }
     }
 
     #[test]

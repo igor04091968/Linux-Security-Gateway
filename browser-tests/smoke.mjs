@@ -718,7 +718,7 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir'],
+        expressions: ['meta', 'cmp', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
@@ -786,6 +786,13 @@ try {
             { kind: 32769, field: 'protocol_register_min', value: 'Reg3 (3)', recognized: true },
             { kind: 32770, field: 'protocol_register_max', value: 'Reg4 (4)', recognized: true },
             { kind: 32771, field: 'flags', value: '0x00000014 (protocol_random,protocol_random_fully)', recognized: true },
+          ] },
+          { name: 'byteorder', decoded: true, attributes: [
+            { kind: 32769, field: 'source_register', value: 'Reg32_00 (8)', recognized: true },
+            { kind: 32770, field: 'destination_register', value: 'Reg32_01 (9)', recognized: true },
+            { kind: 32771, field: 'operation', value: 'ntoh (0)', recognized: true },
+            { kind: 32772, field: 'length_bytes', value: '4', recognized: true },
+            { kind: 32773, field: 'element_size_bytes', value: '4', recognized: true },
           ] },
         ],
         attributes: [],
@@ -1010,6 +1017,7 @@ try {
   await page.getByText('quota(bytes=1073741824; flags=0x00000000; consumed_bytes=4096)', { exact: false }).waitFor();
   await page.getByText('masq(flags=0x00000043 (map_ips,protocol_specified,netmap); protocol_register_min=Reg1 (1); protocol_register_max=Reg2 (2))', { exact: false }).waitFor();
   await page.getByText('redir(protocol_register_min=Reg3 (3); protocol_register_max=Reg4 (4); flags=0x00000014 (protocol_random,protocol_random_fully))', { exact: false }).waitFor();
+  await page.getByText('byteorder(source_register=Reg32_00 (8); destination_register=Reg32_01 (9); operation=ntoh (0); length_bytes=4; element_size_bytes=4)', { exact: false }).waitFor();
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
@@ -1034,6 +1042,7 @@ try {
   await take(page, 'nftables-fib-expression-synthetic-1440x900.png');
   await take(page, 'nftables-limit-quota-expression-synthetic-1440x900.png');
   await take(page, 'nftables-masq-redir-synthetic-1440x900.png');
+  await take(page, 'nftables-byteorder-synthetic-1440x900.png');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
   await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
@@ -1106,6 +1115,7 @@ try {
   await take(page, 'nftables-fib-expression-synthetic-390x844.png');
   await take(page, 'nftables-limit-quota-expression-synthetic-390x844.png');
   await take(page, 'nftables-masq-redir-synthetic-390x844.png');
+  await take(page, 'nftables-byteorder-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
