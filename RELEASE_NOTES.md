@@ -1,4 +1,12 @@
-# LSG 0.3.16 — local release-program increment
+# LSG 0.3.17 — local release-program increment
+
+## Included in 0.3.17
+
+Standalone nftables `connlimit` objects now expose a bounded typed connection threshold and supported inversion flag through existing IPC v8. The threshold is a configured maximum, not a live connection count. The count is required; omitted optional flags remain absent. Unknown flags, unknown/duplicate/malformed attributes and invalid byte-order markers remain OPAQUE/PARTIAL.
+
+The layout and network byte order were verified against Linux v6.12 `net/netfilter/nft_connlimit.c` and its UAPI definitions. The implementation, API and runtime collector remain read-only. Live nftables reads are denied by this development environment, so FR-02 and the release remain PARTIAL.
+
+## Earlier increment: 0.3.16
 
 ## Included in 0.3.16
 

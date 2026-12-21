@@ -2,8 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.13
+**Latest implementation version:** 0.3.17
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
+
+The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), and 0.3.17 (connlimit). Version 0.3.17 full CI passed with 157 Rust tests, strict Clippy, release/WASM builds, browser and HTTPS checks, and package validation. Ten local nftables reads and the independent oracle returned `PermissionDenied`; live firewall data remains unverified. FR-02 and the overall release stay PARTIAL. See [quota/limit evidence](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md) and [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -44,6 +46,8 @@ Version 0.3.12 projects supported nested `immediate` verdict codes, chain names,
 Version 0.3.13 projects bounded flowtable names, tables, handles, hook metadata, ordered device names, reference counts and known offload/counter flags. Unknown, duplicate, malformed and oversized nested fields remain OPAQUE/PARTIAL. It does not prove offload activation or interpret packet flow.
 
 Version 0.3.14 adds bounded nftables chain projection for base-hook number/name, signed priority, devices, type, policy, flags and 64-bit byte/packet counters. Unknown policies/hooks, duplicate attributes, malformed counter widths, unknown nested attributes and oversized fields remain OPAQUE/PARTIAL. It does not decode complete rule control flow.
+
+Version 0.3.15 adds bounded standalone counter-object projection and fixes big-endian decoding for relevant flowtable/object scalars. Version 0.3.16 adds bounded quota and limit object fields with Linux v6.12 wire widths. Version 0.3.17 adds standalone connlimit threshold and optional inversion projection through the existing DTO and IPC v8. Missing optional flags remain absent. Unknown, duplicate, malformed, oversized and unsupported values remain OPAQUE/PARTIAL. The connlimit field is a configured threshold, not a live conntrack count.
 
 ## Verification
 
@@ -90,6 +94,9 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 verdict projection report](FR02_VERDICT_IMPLEMENTATION.md)
 - [FR-02 flowtable projection report](FR02_FLOWTABLE_IMPLEMENTATION.md)
 - [FR-02 chain projection report](FR02_CHAIN_IMPLEMENTATION.md)
+- [FR-02 standalone counter-object report](FR02_COUNTER_OBJECT_IMPLEMENTATION.md)
+- [FR-02 quota/limit report](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md)
+- [FR-02 connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.12/`
