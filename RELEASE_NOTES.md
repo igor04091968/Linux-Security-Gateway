@@ -1,3 +1,11 @@
+# LSG 0.3.28 — local release-program increment
+
+## Included in 0.3.28
+
+Adds bounded typed nftables `payload` projection. Required base/offset/length, read or write register mode, register bounds, checksum selectors, and duplicate/unknown attributes are validated against Linux v6.12. Unsupported or invalid values stay OPAQUE/PARTIAL. The collector does not inspect packet bytes or apply rules. IPC v8 and the shared read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 178 workspace Rust tests, strict Clippy, release/WASM builds, package validation, audit, Playwright and HTTPS regression. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; live projection remains unverified. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-payload-synthetic-*.png`. A clean-source package will be pinned after documentation commit.
+
 # LSG 0.3.27 — local release-program increment
 
 ## Included in 0.3.27

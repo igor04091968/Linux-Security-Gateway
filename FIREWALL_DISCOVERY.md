@@ -6,6 +6,8 @@
 
 Версия 0.3.27 добавляет bounded `byteorder` projection. Поля сверены с Linux v6.12 `nft_byteorder.c` и `nf_tables_api.c`: dump обязателен для source/destination registers, operation, byte length и element size; поддерживаются `ntoh`/`hton`, size 2/4/8, длина 1–255 и register-window bounds. Kernel implementation принимает size 8, несмотря на более узкий комментарий UAPI; validation следует коду `nft_byteorder_init`. Register IDs не раскрывают и не преобразуют данные. См. [FR-02 byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md).
 
+Версия 0.3.28 добавляет bounded projection `payload` по Linux v6.12 UAPI и `nft_payload.c`. Требуются base, offset, length и ровно один register mode; transfer длиной 1–255 должен помещаться в register window. Неизвестные enum, дубликаты, невалидные регистры/диапазоны, конфликт режимов и неверные SCTP selectors оставляют expression OPAQUE/PARTIAL. Проектор сохраняет checksum metadata, но не читает packet bytes и не вычисляет поведение правила. Исходный NLA остаётся в raw snapshot агента. См. [FR-02 payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
+
 ## Путь данных
 
 ```text

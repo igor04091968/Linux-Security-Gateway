@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.27
+**Latest implementation version:** 0.3.28
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The current increment, 0.3.27, adds a bounded Linux v6.12-checked nftables `byteorder` projection. Full `scripts/ci.sh` passed with 177 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for transitive `paste 1.0.15` (RUSTSEC-2024-0436). A clean-source Ubuntu 24.04 amd64 package was rebuilt from `c409da741673ea78f7de3b8897c89e400235615e` with `source_tree_dirty=false`; DEB SHA-256 `ca466d19b44e21c3165240fcb02077036cbf5e7127e2fff5b5f431d02ba4ba50`, SPDX SBOM SHA-256 `87286b095afb31c2bdf88ed11bd4b37579e9c7f9fdecaf8ffee0f8d052965395`, and `SHA256SUMS` verified. The package is unsigned and was not installed. FR-02 and the overall release stay PARTIAL. See [byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md), [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The current increment, 0.3.28, adds a bounded Linux v6.12-checked nftables `payload` projection. Full `scripts/ci.sh` passed with 178 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for transitive `paste 1.0.15` (RUSTSEC-2024-0436). The CI package was assembled from a dirty source tree and is not the release artifact; a clean-source Ubuntu 24.04 amd64 package will be built from the documentation commit and pinned after verification. FR-02 and the overall release stay PARTIAL. See [payload report](FR02_PAYLOAD_IMPLEMENTATION.md), [byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md), [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -30,6 +30,10 @@ Full `scripts/ci.sh` passed with 175 Rust tests, fmt, strict Clippy, release/WAS
 ## Version 0.3.27 increment
 
 Adds the bounded `byteorder` expression projection. Linux v6.12 source accepts `ntoh`/`hton`, sizes 2/4/8 and bounded nonzero lengths; register data remains uninterpreted. Two deterministic tests were added. Full CI passed with 177 workspace tests and the existing formatting, strict lint, release/WASM, browser, HTTPS and audit checks. Ten local nftables and ten conntrack API reads returned `PermissionDenied`, so live discovery is not confirmed. See [the increment report](FR02_BYTEORDER_IMPLEMENTATION.md). The clean-source package hashes are recorded in the compatibility matrix.
+
+## Version 0.3.28 increment
+
+The shared projector validates nftables `payload` register mode, required selectors, length/offset ranges, data-register capacity and checksum metadata against Linux v6.12. Packet bytes and rule semantics are not evaluated. Forty `lsg-netfilter` tests passed; full CI passed with 178 workspace tests, strict lint, release/WASM, package validation, audit, browser and HTTPS checks. Synthetic desktop/mobile screenshots are recorded in `docs/evidence/`. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live decoding is NOT TESTED. See [the increment report](FR02_PAYLOAD_IMPLEMENTATION.md). The CI package was built from a dirty source tree and is not a release artifact.
 
 ## Version 0.3.25 increment
 
@@ -134,6 +138,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 standalone counter-object report](FR02_COUNTER_OBJECT_IMPLEMENTATION.md)
 - [FR-02 quota/limit report](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md)
 - [FR-02 connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md)
+- [FR-02 `payload` expression report](FR02_PAYLOAD_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.27/`
