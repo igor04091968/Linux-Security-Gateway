@@ -1,3 +1,9 @@
+# LSG 0.3.29 — security maintenance increment
+
+Updates `rpassword` from 7.4.0 to 7.5.0 for GHSA-2p6r-x3vv-xqm2, replaces the static timing-equalization dummy password with an OS-random process-local value, and makes GitHub Actions use minimal token permissions and install its required `ripgrep` tool.
+
+Local `scripts/ci.sh` passed with 178 Rust tests, strict Clippy, release/WASM builds, package validation, audit, browser checks and HTTPS regression. `cargo audit` no longer reports the `rpassword` advisory; the existing `paste 1.0.15` unmaintained warning remains. Public post-remediation CodeQL, Dependabot and Secret Scanning results are pending. See [the scan report](SECURITY_SCAN_REPORT.md).
+
 # LSG 0.3.28 — local release-program increment
 
 ## Included in 0.3.28

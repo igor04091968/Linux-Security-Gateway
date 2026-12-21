@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.29: обновлён `rpassword` с 7.4.0 до 7.5.0 по GHSA-2p6r-x3vv-xqm2; фиктивный пароль для timing-equalization теперь создаётся случайно в памяти. GitHub Actions получил минимальные `contents: read` permissions и установку требуемого `ripgrep`. Полный локальный `scripts/ci.sh` прошёл; см. [отчёт сканирования безопасности](SECURITY_SCAN_REPORT.md).
 - Version 0.3.28: adds bounded typed nftables `payload` projection. Required base/offset/length and exclusive register mode, register-window bounds, duplicate attributes, checksum types/flags and SCTP selectors are checked. Unknown or invalid data remains OPAQUE/PARTIAL; packet contents and rule behavior are not evaluated. IPC v8 and shared read-only transport are unchanged.
 - Version 0.3.27: adds bounded typed nftables `byteorder` projection. Required BE32 operator/register/length/size fields, supported operators, byte sizes 2/4/8, nonzero U8-bounded length and register-window bounds are checked. Unknown, duplicate, malformed or invalid fields remain OPAQUE/PARTIAL. Register data is not interpreted. IPC v8 and shared read-only transport are unchanged.
 - Version 0.3.26: adds bounded typed nftables `masq` and `redir` projections. Optional network-order flags and paired protocol-register references preserve source order; unknown flags/attributes, duplicates, malformed values, and incomplete register pairs remain OPAQUE/PARTIAL. Register references are not presented as decoded port values. IPC v8 and the shared read-only transport are unchanged.

@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.14, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.29, not production acceptance.
 
 ## Verified controls
 
@@ -22,6 +22,9 @@
 - DEB and systemd validation ran in a temporary package tree; the package and service units were not installed or started.
 - Browser tests use synthetic data. Application diagnostics do not intentionally expose raw Netlink datagrams or candidate values in audit events.
 - The nftables UI projection was exercised with test-only synthetic API interception in DEMO browser tests; no fallback was added to application code.
+- Version 0.3.29 updates `rpassword` to 7.5.0 for GHSA-2p6r-x3vv-xqm2 and generates the dummy password used for login timing equalization with the OS RNG. GitHub Actions now grants only `contents: read` and installs `ripgrep`, required by the repository validation scripts.
+- The public GitHub CodeQL scan reported hard-coded cryptographic values in fixed test credentials/nonces and zero-initialized buffers that are fully overwritten before use. Manual review found no deployable credentials in these findings; the production dummy-password literal was removed. Detailed scan state is recorded in [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md); alerts remain visible pending a fresh scan of the remediation commit.
+- Local `scripts/ci.sh` passed on 0.3.29 with 178 Rust tests, fmt, strict Clippy, release/WASM, browser, HTTPS, dependency audit and package validation. `cargo audit` no longer reports the `rpassword` advisory; the existing unmaintained `paste 1.0.15` warning remains.
 
 ## Not accepted / NOT TESTED
 
@@ -29,6 +32,7 @@
 - No install/upgrade/remove or live systemd lifecycle was tested.
 - No production host, production proxy, or production network was contacted or modified.
 - No independent application security assessment, penetration test, WCAG audit, load/performance test, multi-kernel test, or full secret-canary test was run.
+- GitHub hosted Actions has not yet completed successfully on the remediation commits; earlier public run failures were caused by `ripgrep` missing from the runner image. CodeQL/Dependabot post-remediation results are pending.
 - nftables semantic completeness and conntrack runtime access/oracle remain open; see the subsystem reports.
 
 ## Network change statement
