@@ -6,6 +6,8 @@ Adds bounded typed projection for nftables `objref` expressions: named immediate
 
 Full `scripts/ci.sh` passed with 169 workspace Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit, and package validation. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; successful live reads are not verified, so FR-02 and the release remain PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-objref-expression-synthetic-*.png`.
 
+The unsigned Ubuntu 24.04 amd64 package and SPDX SBOM were rebuilt from clean source commit `7ed27b6df315ffd0ad368a739ae73c0282ff711f`; `source_tree_dirty=false` and `SHA256SUMS` verified. DEB SHA-256: `aa95c9a7eaa6b40c94ae0210776f3bfd200a31a7d7cfdc1d385e5c4a217b50c8`; SBOM SHA-256: `e7ad919dd92c391a0838fc1eedb2cd872d6823da85a65200171936a07b2934bb`. The package was not installed.
+
 ## Earlier increment: 0.3.22
 
 ## Included in 0.3.22

@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.22 DEB/SBOM rebuilt from `f61f15fbef2939a358d402bc99df6360df7d94ee`, manifest `source_tree_dirty=false`, `SHA256SUMS` verified|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|0.3.23 DEB/SBOM rebuilt from `7ed27b6df315ffd0ad368a739ae73c0282ff711f`, manifest `source_tree_dirty=false`, `SHA256SUMS` verified|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.23 full CI PASS; object-reference screenshots are in `docs/evidence/`|

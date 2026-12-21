@@ -24,7 +24,7 @@ The kernel dump emits the map source register and set name. `NFTA_OBJREF_SET_ID`
 - Full `scripts/ci.sh` passed with 169 workspace tests, `cargo fmt --check`, strict Clippy, release/WASM builds, dependency-boundary checks, package validation, cargo audit, browser checks, and HTTPS regression.
 - Runtime nftables access remains subject to the local `PermissionDenied` boundary. No live object-reference expression was available to decode.
 - `cargo audit` reported no known vulnerable dependency; the allowed unmaintained `paste 1.0.15` advisory (`RUSTSEC-2024-0436`) remains.
-- The full-CI package was assembled from a dirty source tree. Clean-source Ubuntu 24.04 amd64 package rebuild and checksums follow in the release evidence. Package was not installed.
+- The CI-generated package was assembled from a dirty tree and is not the release artifact. A clean-source Ubuntu 24.04 amd64 DEB/SBOM was rebuilt from `7ed27b6df315ffd0ad368a739ae73c0282ff711f`; the manifest records `source_tree_dirty=false`. DEB SHA-256: `aa95c9a7eaa6b40c94ae0210776f3bfd200a31a7d7cfdc1d385e5c4a217b50c8`. SBOM SHA-256: `e7ad919dd92c391a0838fc1eedb2cd872d6823da85a65200171936a07b2934bb`. `SHA256SUMS` verification passed. The package is unsigned and was not installed.
 - Clean-source package evidence and final test totals are recorded after the full CI run below.
 
 FR-02 and Release 1.0 remain PARTIAL. No Netfilter state, network configuration, service, namespace, or production system was changed.
