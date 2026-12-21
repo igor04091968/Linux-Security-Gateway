@@ -852,6 +852,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("log", "log") => {
                 projection_complete &= project_log_expression(values, &mut attributes);
             }
+            ("queue", "queue") => {
+                projection_complete &= project_queue_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -1281,6 +1284,136 @@ fn read_nla_string(value: &DefaultNla, maximum_bytes: usize) -> Option<String> {
         return None;
     }
     Some(text.to_owned())
+}
+
+fn project_queue_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 dumps constant queue number/total and register-based queue
+    // number as distinct layouts. All integer attributes use NLA_F_NET_BYTEORDER.
+    const QUEUE_NUMBER: u16 = 1;
+    const QUEUE_TOTAL: u16 = 2;
+    const QUEUE_FLAGS: u16 = 3;
+    const QUEUE_NUMBER_REGISTER: u16 = 4;
+    const FLAG_BYPASS: u16 = 0x01;
+    const FLAG_CPU_FANOUT: u16 = 0x02;
+    const FLAG_MASK: u16 = FLAG_BYPASS | FLAG_CPU_FANOUT;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 5];
+    let mut queue_number = None;
+    let mut queue_total = None;
+    let mut queue_flags = None;
+    let mut has_number = false;
+    let mut has_total = false;
+    let mut has_flags = false;
+    let mut has_register = false;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (QUEUE_NUMBER..=QUEUE_NUMBER_REGISTER).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            QUEUE_NUMBER => {
+                has_number = true;
+                queue_number = read_nla_be_u16(value);
+                (
+                    "queue_number",
+                    queue_number.map(|number| number.to_string()),
+                    raw_kind == (QUEUE_NUMBER | NLA_F_NET_BYTEORDER) && queue_number.is_some(),
+                )
+            }
+            QUEUE_TOTAL => {
+                has_total = true;
+                queue_total = read_nla_be_u16(value);
+                (
+                    "queue_total",
+                    queue_total.map(|total| total.to_string()),
+                    raw_kind == (QUEUE_TOTAL | NLA_F_NET_BYTEORDER) && queue_total.is_some(),
+                )
+            }
+            QUEUE_FLAGS => {
+                has_flags = true;
+                queue_flags = read_nla_be_u16(value);
+                let valid_flags = queue_flags.is_some_and(|flags| flags & !FLAG_MASK == 0);
+                (
+                    "queue_flags",
+                    queue_flags.map(queue_flags_text),
+                    raw_kind == (QUEUE_FLAGS | NLA_F_NET_BYTEORDER) && valid_flags,
+                )
+            }
+            QUEUE_NUMBER_REGISTER => {
+                has_register = true;
+                let register = read_nla_be_u32(value).map(Register::from);
+                let valid_register =
+                    register.is_some_and(|register| !matches!(register, Register::Other(_)));
+                (
+                    "queue_number_register",
+                    register.map(format_register),
+                    raw_kind == (QUEUE_NUMBER_REGISTER | NLA_F_NET_BYTEORDER) && valid_register,
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    let constant_mode = has_number && has_total && has_flags && !has_register;
+    let register_mode = has_register && has_flags && !has_number && !has_total;
+    let constant_range_valid = match (queue_number, queue_total) {
+        (Some(number), Some(total)) if total > 0 => {
+            u32::from(number) + u32::from(total) - 1 <= u32::from(u16::MAX)
+        }
+        _ => false,
+    };
+    let register_flags_valid =
+        !has_register || queue_flags.is_some_and(|flags| flags & FLAG_CPU_FANOUT == 0);
+    if !(constant_mode || register_mode)
+        || (constant_mode && !constant_range_valid)
+        || !register_flags_valid
+    {
+        complete = false;
+        for attribute in output.iter_mut() {
+            let kind = attribute.kind & NLA_TYPE_MASK;
+            if (has_register && matches!(kind, QUEUE_NUMBER | QUEUE_TOTAL))
+                || (has_number
+                    && has_register
+                    && matches!(kind, QUEUE_NUMBER | QUEUE_TOTAL | QUEUE_NUMBER_REGISTER))
+                || (has_register && kind == QUEUE_FLAGS && !register_flags_valid)
+                || (constant_mode
+                    && !constant_range_valid
+                    && matches!(kind, QUEUE_NUMBER | QUEUE_TOTAL))
+            {
+                attribute.recognized = false;
+            }
+        }
+    }
+    complete
+}
+
+fn queue_flags_text(flags: u16) -> String {
+    let mut names = Vec::new();
+    if flags & 0x01 != 0 {
+        names.push("bypass");
+    }
+    if flags & 0x02 != 0 {
+        names.push("cpu_fanout");
+    }
+    if names.is_empty() {
+        format!("0x{flags:04x} (none)")
+    } else {
+        format!("0x{flags:04x} ({})", names.join(","))
+    }
 }
 
 fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
@@ -1852,6 +1985,137 @@ mod tests {
 
         let missing_mode = project(vec![]);
         assert!(!missing_mode.decoded);
+    }
+
+    #[test]
+    fn queue_expression_projects_constant_and_register_modes_in_order() {
+        let constant = Expressions::Other {
+            expression_type: "queue".into(),
+            attributes: vec![
+                DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 42_u16.to_be_bytes().to_vec()),
+                DefaultNla::new(2 | NLA_F_NET_BYTEORDER, 3_u16.to_be_bytes().to_vec()),
+                DefaultNla::new(3 | NLA_F_NET_BYTEORDER, 1_u16.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("queue".into(), &constant);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "queue_number");
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("42"));
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("3"));
+        assert_eq!(
+            projection.attributes[2].value.as_deref(),
+            Some("0x0001 (bypass)")
+        );
+
+        let register = Expressions::Other {
+            expression_type: "queue".into(),
+            attributes: vec![
+                DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(3 | NLA_F_NET_BYTEORDER, 0_u16.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("queue".into(), &register);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "queue_number_register");
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("Reg1 (1)"));
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("0x0000 (none)")
+        );
+
+        let mut wire = vec![0; constant.buffer_len()];
+        constant.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("queue".into())).unwrap();
+        assert!(project_expression("queue".into(), &parsed).decoded);
+    }
+
+    #[test]
+    fn queue_expression_rejects_unknown_duplicate_malformed_and_invalid_modes() {
+        let project = |attributes| {
+            project_expression(
+                "queue".into(),
+                &Expressions::Other {
+                    expression_type: "queue".into(),
+                    attributes,
+                },
+            )
+        };
+        let be16 = |kind: u16, value: u16| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let duplicate = project(vec![
+            be16(1, 4_u16),
+            be16(1, 5_u16),
+            be16(2, 1_u16),
+            be16(3, 0_u16),
+        ]);
+        assert!(!duplicate.decoded);
+        assert!(!duplicate.attributes[1].recognized);
+
+        let unknown = project(vec![
+            be16(1, 4_u16),
+            be16(2, 1_u16),
+            be16(3, 0_u16),
+            DefaultNla::new(99, vec![1]),
+        ]);
+        assert!(!unknown.decoded);
+        assert!(!unknown.attributes[3].recognized);
+
+        let wrong_byte_order = project(vec![
+            DefaultNla::new(1, 4_u16.to_ne_bytes().to_vec()),
+            be16(2, 1_u16),
+            be16(3, 0_u16),
+        ]);
+        assert!(!wrong_byte_order.decoded);
+        assert!(!wrong_byte_order.attributes[0].recognized);
+
+        let invalid_total = project(vec![be16(1, u16::MAX), be16(2, 2_u16), be16(3, 0_u16)]);
+        assert!(!invalid_total.decoded);
+        assert!(!invalid_total.attributes[0].recognized);
+        assert!(!invalid_total.attributes[1].recognized);
+
+        let zero_total = project(vec![be16(1, 0_u16), be16(2, 0_u16), be16(3, 0_u16)]);
+        assert!(!zero_total.decoded);
+
+        let register_with_cpu_fanout = project(vec![
+            DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+            be16(3, 2_u16),
+        ]);
+        assert!(!register_with_cpu_fanout.decoded);
+        assert!(!register_with_cpu_fanout.attributes[1].recognized);
+
+        let unsupported_flags = project(vec![be16(1, 4_u16), be16(2, 1_u16), be16(3, 4_u16)]);
+        assert!(!unsupported_flags.decoded);
+        assert!(!unsupported_flags.attributes[2].recognized);
+
+        let malformed_register = project(vec![
+            DefaultNla::new(4 | NLA_F_NET_BYTEORDER, vec![0, 0, 0]),
+            be16(3, 0_u16),
+        ]);
+        assert!(!malformed_register.decoded);
+        assert!(!malformed_register.attributes[0].recognized);
+
+        let unknown_register = project(vec![
+            DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 99_u32.to_be_bytes().to_vec()),
+            be16(3, 0_u16),
+        ]);
+        assert!(!unknown_register.decoded);
+        assert!(!unknown_register.attributes[0].recognized);
+
+        let both_modes = project(vec![
+            be16(1, 4_u16),
+            be16(2, 1_u16),
+            be16(3, 0_u16),
+            DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+        ]);
+        assert!(!both_modes.decoded);
+        assert!(!both_modes.attributes[0].recognized);
+        assert!(!both_modes.attributes[1].recognized);
+        assert!(both_modes.attributes[2].recognized);
+        assert!(!both_modes.attributes[3].recognized);
+
+        let missing_flags = project(vec![be16(1, 4_u16), be16(2, 1_u16)]);
+        assert!(!missing_flags.decoded);
     }
 
     #[test]
