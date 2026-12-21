@@ -855,6 +855,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("queue", "queue") => {
                 projection_complete &= project_queue_expression(values, &mut attributes);
             }
+            ("ct", "ct") => {
+                projection_complete &= project_conntrack_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -1414,6 +1417,173 @@ fn queue_flags_text(flags: u16) -> String {
     } else {
         format!("0x{flags:04x} ({})", names.join(","))
     }
+}
+
+fn project_conntrack_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_ct_dump uses BE32 register/key IDs and U8 direction.
+    const CT_DREG: u16 = 1;
+    const CT_KEY: u16 = 2;
+    const CT_DIRECTION: u16 = 3;
+    const CT_SREG: u16 = 4;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 5];
+    let mut key = None;
+    let mut direction = None;
+    let mut has_dreg = false;
+    let mut has_sreg = false;
+    let mut has_direction = false;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (CT_DREG..=CT_SREG).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            CT_DREG | CT_SREG => {
+                let destination = kind == CT_DREG;
+                has_dreg |= destination;
+                has_sreg |= !destination;
+                let register = read_nla_be_u32(value).map(Register::from);
+                let valid_register =
+                    register.is_some_and(|register| !matches!(register, Register::Other(_)));
+                (
+                    if destination {
+                        "destination_register"
+                    } else {
+                        "source_register"
+                    },
+                    register.map(format_register),
+                    raw_kind == (kind | NLA_F_NET_BYTEORDER) && valid_register,
+                )
+            }
+            CT_KEY => {
+                key = read_nla_be_u32(value);
+                let name = key.and_then(conntrack_key_name);
+                (
+                    "key",
+                    key.map(|number| {
+                        name.map(|name| format!("{name} ({number})"))
+                            .unwrap_or_else(|| format!("unknown ({number})"))
+                    }),
+                    raw_kind == (CT_KEY | NLA_F_NET_BYTEORDER) && name.is_some(),
+                )
+            }
+            CT_DIRECTION => {
+                has_direction = true;
+                direction = read_nla_u8(value);
+                let label = direction.and_then(|number| match number {
+                    0 => Some("original"),
+                    1 => Some("reply"),
+                    _ => None,
+                });
+                (
+                    "direction",
+                    direction.map(|number| {
+                        label
+                            .map(|label| format!("{label} ({number})"))
+                            .unwrap_or_else(|| format!("unknown ({number})"))
+                    }),
+                    raw_kind == CT_DIRECTION && label.is_some(),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    let mode_valid = has_dreg ^ has_sreg;
+    let key_valid = key.is_some_and(|key| {
+        if has_dreg {
+            conntrack_get_key_supported(key)
+        } else if has_sreg {
+            conntrack_set_key_supported(key)
+        } else {
+            false
+        }
+    });
+    let direction_requirement = key.map(|key| {
+        if has_dreg {
+            match key {
+                8 | 9 | 11 | 12 | 19 | 20 | 21 | 22 => 1, // required
+                7 | 10 | 14 | 15 | 16 | 17 => 0,          // optional
+                _ => -1,                                  // forbidden
+            }
+        } else if has_sreg && key == 17 {
+            0 // zone may carry a direction
+        } else {
+            -1
+        }
+    });
+    let direction_valid = match direction_requirement {
+        Some(1) => has_direction && direction.is_some_and(|value| value <= 1),
+        Some(0) => !has_direction || direction.is_some_and(|value| value <= 1),
+        Some(-1) => !has_direction,
+        _ => false,
+    };
+
+    if !mode_valid || !key_valid || !direction_valid {
+        complete = false;
+        for attribute in output.iter_mut() {
+            let kind = attribute.kind & NLA_TYPE_MASK;
+            if kind == CT_KEY && (!mode_valid || !key_valid || !direction_valid)
+                || kind == CT_DIRECTION && !direction_valid
+                || has_dreg && has_sreg && matches!(kind, CT_DREG | CT_SREG)
+            {
+                attribute.recognized = false;
+            }
+        }
+    }
+    complete
+}
+
+fn conntrack_key_name(key: u32) -> Option<&'static str> {
+    Some(match key {
+        0 => "state",
+        1 => "direction",
+        2 => "status",
+        3 => "mark",
+        4 => "secmark",
+        5 => "expiration",
+        6 => "helper",
+        7 => "l3protocol",
+        8 => "src",
+        9 => "dst",
+        10 => "protocol",
+        11 => "proto_src",
+        12 => "proto_dst",
+        13 => "labels",
+        14 => "packets",
+        15 => "bytes",
+        16 => "average_packet",
+        17 => "zone",
+        18 => "eventmask",
+        19 => "src_ip",
+        20 => "dst_ip",
+        21 => "src_ip6",
+        22 => "dst_ip6",
+        23 => "id",
+        _ => return None,
+    })
+}
+
+fn conntrack_get_key_supported(key: u32) -> bool {
+    matches!(key, 0..=17 | 19..=23)
+}
+
+fn conntrack_set_key_supported(key: u32) -> bool {
+    matches!(key, 3 | 4 | 13 | 17 | 18)
 }
 
 fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
@@ -2116,6 +2286,130 @@ mod tests {
 
         let missing_flags = project(vec![be16(1, 4_u16), be16(2, 1_u16)]);
         assert!(!missing_flags.decoded);
+    }
+
+    #[test]
+    fn conntrack_expression_projects_get_set_keys_and_directional_registers() {
+        let get = Expressions::Other {
+            expression_type: "ct".into(),
+            attributes: vec![
+                DefaultNla::new(2 | NLA_F_NET_BYTEORDER, 21_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(3, vec![1]),
+                DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 2_u32.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("ct".into(), &get);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "key");
+        assert_eq!(
+            projection.attributes[0].value.as_deref(),
+            Some("src_ip6 (21)")
+        );
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("reply (1)"));
+        assert_eq!(projection.attributes[2].field, "destination_register");
+        assert_eq!(projection.attributes[2].value.as_deref(), Some("Reg2 (2)"));
+
+        let set_mark = Expressions::Other {
+            expression_type: "ct".into(),
+            attributes: vec![
+                DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(2 | NLA_F_NET_BYTEORDER, 3_u32.to_be_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("ct".into(), &set_mark);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "source_register");
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("mark (3)"));
+
+        let set_zone = Expressions::Other {
+            expression_type: "ct".into(),
+            attributes: vec![
+                DefaultNla::new(2 | NLA_F_NET_BYTEORDER, 17_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(3, vec![0]),
+                DefaultNla::new(4 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+            ],
+        };
+        assert!(project_expression("ct".into(), &set_zone).decoded);
+
+        let mut wire = vec![0; get.buffer_len()];
+        get.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("ct".into())).unwrap();
+        assert_eq!(
+            project_expression("ct".into(), &parsed),
+            project_expression("ct".into(), &get)
+        );
+    }
+
+    #[test]
+    fn conntrack_expression_rejects_unknown_duplicate_malformed_and_incompatible_fields() {
+        let project = |attributes| {
+            project_expression(
+                "ct".into(),
+                &Expressions::Other {
+                    expression_type: "ct".into(),
+                    attributes,
+                },
+            )
+        };
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let valid_get = || vec![be32(1, 1), be32(2, 0)];
+
+        let unknown_key = project(vec![be32(1, 1), be32(2, 99)]);
+        assert!(!unknown_key.decoded);
+        assert_eq!(
+            unknown_key.attributes[1].value.as_deref(),
+            Some("unknown (99)")
+        );
+        assert!(!unknown_key.attributes[1].recognized);
+
+        let unsupported_get_key = project(vec![be32(1, 1), be32(2, 18)]);
+        assert!(!unsupported_get_key.decoded);
+        assert_eq!(
+            unsupported_get_key.attributes[1].value.as_deref(),
+            Some("eventmask (18)")
+        );
+
+        let missing_required_direction = project(vec![be32(1, 1), be32(2, 19)]);
+        assert!(!missing_required_direction.decoded);
+        assert!(!missing_required_direction.attributes[1].recognized);
+
+        let forbidden_direction =
+            project(vec![be32(1, 1), be32(2, 0), DefaultNla::new(3, vec![0])]);
+        assert!(!forbidden_direction.decoded);
+        assert!(!forbidden_direction.attributes[1].recognized);
+        assert!(!forbidden_direction.attributes[2].recognized);
+
+        let invalid_direction = project(vec![be32(1, 1), be32(2, 8), DefaultNla::new(3, vec![2])]);
+        assert!(!invalid_direction.decoded);
+        assert!(!invalid_direction.attributes[2].recognized);
+
+        let duplicate_key = project(vec![be32(1, 1), be32(2, 0), be32(2, 1)]);
+        assert!(!duplicate_key.decoded);
+        assert!(!duplicate_key.attributes[2].recognized);
+
+        let malformed_register = project(vec![
+            DefaultNla::new(1 | NLA_F_NET_BYTEORDER, vec![0, 0, 0]),
+            be32(2, 0),
+        ]);
+        assert!(!malformed_register.decoded);
+        assert!(!malformed_register.attributes[0].recognized);
+
+        let both_register_modes = project(vec![be32(1, 1), be32(2, 0), be32(4, 2)]);
+        assert!(!both_register_modes.decoded);
+        assert!(!both_register_modes.attributes[0].recognized);
+        assert!(!both_register_modes.attributes[2].recognized);
+
+        let invalid_set_key = project(vec![be32(4, 1), be32(2, 5)]);
+        assert!(!invalid_set_key.decoded);
+
+        let missing_key = project(vec![be32(1, 1)]);
+        assert!(!missing_key.decoded);
+        let missing_register = project(vec![be32(2, 0)]);
+        assert!(!missing_register.decoded);
+
+        assert!(project(valid_get()).decoded);
     }
 
     #[test]
