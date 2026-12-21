@@ -1594,6 +1594,25 @@ fn project_stateful_object(record: &mut FirewallRecord, attributes: &[DefaultNla
                                 );
                             }
                         }
+                        Some(5) => {
+                            push_object_attribute(
+                                record,
+                                raw_kind,
+                                "connlimit_data",
+                                Some("present".into()),
+                                true,
+                            );
+                            if project_stateful_connlimit_data(record, &bytes).is_err() {
+                                record.opaque = true;
+                                push_object_attribute(
+                                    record,
+                                    raw_kind,
+                                    "connlimit_data_decode_error",
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
                         _ => {
                             record.opaque = true;
                             push_object_attribute(
@@ -1661,8 +1680,97 @@ fn stateful_object_type(value: u32) -> (Option<String>, bool) {
         10 => Some("synproxy"),
         _ => None,
     };
-    let supported = matches!(value, 1 | 2 | 4);
+    let supported = matches!(value, 1 | 2 | 4 | 5);
     (known.map(str::to_owned), supported)
+}
+
+fn project_stateful_connlimit_data(record: &mut FirewallRecord, payload: &[u8]) -> Result<(), ()> {
+    const COUNT: u16 = 1;
+    const FLAGS: u16 = 2;
+
+    let mut seen = Vec::new();
+    let mut count_seen = false;
+    let mut count_attributes = 0_usize;
+    parse_nested_nlas(payload, |raw_kind, value| {
+        count_attributes += 1;
+        if count_attributes > MAX_STATEFUL_OBJECT_ATTRIBUTES {
+            record.opaque = true;
+            return;
+        }
+        let kind = raw_kind & NLA_TYPE_MASK;
+        if seen.contains(&kind) {
+            record.opaque = true;
+        }
+        seen.push(kind);
+        let flags_valid = raw_kind & (NLA_F_NESTED | NLA_F_NET_BYTEORDER) == NLA_F_NET_BYTEORDER;
+        match kind {
+            COUNT => {
+                if count_seen || value.len() != 4 || !flags_valid {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "connlimit_limit", None, false);
+                    return;
+                }
+                count_seen = true;
+                match <[u8; 4]>::try_from(value) {
+                    Ok(raw) => push_object_attribute(
+                        record,
+                        raw_kind,
+                        "connlimit_limit",
+                        Some(u32::from_be_bytes(raw).to_string()),
+                        true,
+                    ),
+                    Err(_) => {
+                        record.opaque = true;
+                        push_object_attribute(record, raw_kind, "connlimit_limit", None, false);
+                    }
+                }
+            }
+            FLAGS => {
+                if value.len() != 4 || !flags_valid {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "connlimit_flags", None, false);
+                    return;
+                }
+                let Ok(raw) = <[u8; 4]>::try_from(value) else {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "connlimit_flags", None, false);
+                    return;
+                };
+                let flags = u32::from_be_bytes(raw);
+                let supported = flags & !0x1 == 0;
+                record.opaque |= !supported;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "connlimit_flags",
+                    Some(format!("0x{flags:08x}")),
+                    supported,
+                );
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "connlimit_inverted",
+                    Some((flags & 0x1 != 0).to_string()),
+                    supported,
+                );
+            }
+            _ => {
+                record.opaque = true;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "unknown_connlimit_object_attribute",
+                    None,
+                    false,
+                );
+            }
+        }
+    })?;
+    if count_attributes > MAX_STATEFUL_OBJECT_ATTRIBUTES || !count_seen {
+        record.opaque = true;
+        push_object_attribute(record, 0, "connlimit_fields_incomplete", None, false);
+    }
+    Ok(())
 }
 
 fn project_stateful_quota_data(record: &mut FirewallRecord, payload: &[u8]) -> Result<(), ()> {
@@ -2499,6 +2607,16 @@ mod tests {
         stateful_object_fixture(4, data, b"packet_limit")
     }
 
+    fn stateful_connlimit_fixture() -> Vec<DefaultNla> {
+        let mut data = Vec::new();
+        data.extend(encoded_nla(
+            1 | NLA_F_NET_BYTEORDER,
+            &0x0102_0304_u32.to_be_bytes(),
+        ));
+        data.extend(encoded_nla(2 | NLA_F_NET_BYTEORDER, &1_u32.to_be_bytes()));
+        stateful_object_fixture(5, data, b"connection_cap")
+    }
+
     #[test]
     fn stateful_counter_object_keeps_big_endian_wide_values_and_order() {
         let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_counter_fixture()));
@@ -2641,6 +2759,24 @@ mod tests {
         }
         assert!(!limit_record.opaque, "{limit_record:?}");
 
+        let connlimit = decoded_nft(NfTablesMessage::NewObject(stateful_connlimit_fixture()));
+        let (connlimit_record, _) = project_message(&connlimit, 3).unwrap();
+        assert_eq!(connlimit_record.name.as_deref(), Some("connection_cap"));
+        for (field, expected) in [
+            ("object_type", "connlimit"),
+            ("connlimit_limit", "16909060"),
+            ("connlimit_flags", "0x00000001"),
+            ("connlimit_inverted", "true"),
+        ] {
+            assert!(
+                connlimit_record.attributes.iter().any(|attribute| {
+                    attribute.field == field && attribute.value.as_deref() == Some(expected)
+                }),
+                "missing {field}={expected}: {connlimit_record:?}"
+            );
+        }
+        assert!(!connlimit_record.opaque, "{connlimit_record:?}");
+
         let mut statuses = Vec::new();
         let mut records = Vec::new();
         let mut sets = Vec::new();
@@ -2651,10 +2787,119 @@ mod tests {
             &mut sets,
             &mut element_budget,
             "stateful_objects_and_counters",
-            Ok(vec![quota, limit]),
+            Ok(vec![quota, limit, connlimit]),
         );
         assert_eq!(statuses[0].state, FirewallDataState::Complete);
-        assert_eq!(statuses[0].record_count, 2);
+        assert_eq!(statuses[0].record_count, 3);
+    }
+
+    #[test]
+    fn stateful_connlimit_allows_omitted_optional_flags_without_fabricating_data() {
+        let mut data = Vec::new();
+        data.extend(encoded_nla(1 | NLA_F_NET_BYTEORDER, &17_u32.to_be_bytes()));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            data,
+            b"default_connlimit",
+        )));
+        let (record, _) = project_message(&decoded, 1).unwrap();
+        assert!(!record.opaque, "{record:?}");
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "connlimit_limit" && attribute.value.as_deref() == Some("17")
+        }));
+        assert!(
+            !record
+                .attributes
+                .iter()
+                .any(|attribute| attribute.field == "connlimit_flags")
+        );
+        assert!(
+            !record
+                .attributes
+                .iter()
+                .any(|attribute| attribute.field == "connlimit_inverted")
+        );
+    }
+
+    #[test]
+    fn stateful_connlimit_unknown_duplicate_and_malformed_values_stay_partial() {
+        let mut unknown_data = nla_payload(&stateful_connlimit_fixture()[2]);
+        unknown_data.extend(encoded_nla(99, &[1, 2, 3]));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            unknown_data,
+            b"unknown_connlimit",
+        )));
+        let (record, _) = project_message(&decoded, 1).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "unknown_connlimit_object_attribute" && !attribute.recognized
+        }));
+
+        let mut duplicate_data = Vec::new();
+        duplicate_data.extend(encoded_nla(1 | NLA_F_NET_BYTEORDER, &17_u32.to_be_bytes()));
+        duplicate_data.extend(encoded_nla(1 | NLA_F_NET_BYTEORDER, &18_u32.to_be_bytes()));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            duplicate_data,
+            b"duplicate_connlimit",
+        )));
+        let (record, _) = project_message(&decoded, 2).unwrap();
+        assert!(record.opaque, "duplicate count must not be complete");
+
+        let malformed = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            vec![3, 0, 1, 0],
+            b"malformed_connlimit",
+        )));
+        let (record, _) = project_message(&malformed, 3).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "connlimit_data_decode_error" && !attribute.recognized
+        }));
+
+        let mut unsupported_flags_data = Vec::new();
+        unsupported_flags_data.extend(encoded_nla(1 | NLA_F_NET_BYTEORDER, &17_u32.to_be_bytes()));
+        unsupported_flags_data.extend(encoded_nla(2 | NLA_F_NET_BYTEORDER, &2_u32.to_be_bytes()));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            unsupported_flags_data,
+            b"unsupported_connlimit_flags",
+        )));
+        let (record, _) = project_message(&decoded, 4).unwrap();
+        assert!(record.opaque, "unknown kernel flags stay partial");
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "connlimit_flags"
+                && attribute.value.as_deref() == Some("0x00000002")
+                && !attribute.recognized
+        }));
+
+        let missing_count = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            Vec::new(),
+            b"missing_connlimit_count",
+        )));
+        let (record, _) = project_message(&missing_count, 5).unwrap();
+        assert!(record.opaque, "required count cannot silently disappear");
+
+        let mut wrong_byte_order_data = Vec::new();
+        wrong_byte_order_data.extend(encoded_nla(1, &17_u32.to_be_bytes()));
+        let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            5,
+            wrong_byte_order_data,
+            b"missing_network_order_flag",
+        )));
+        let (record, _) = project_message(&decoded, 6).unwrap();
+        assert!(
+            record.opaque,
+            "count without NLA_F_NET_BYTEORDER is partial"
+        );
+        assert!(
+            record
+                .attributes
+                .iter()
+                .any(|attribute| { attribute.field == "connlimit_limit" && !attribute.recognized })
+        );
     }
 
     #[test]
