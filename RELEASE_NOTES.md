@@ -1,3 +1,13 @@
+# LSG 0.3.27 — local release-program increment
+
+## Included in 0.3.27
+
+Adds a bounded nftables `byteorder` projection validated against Linux v6.12. Required BE32 register, operation, length, and element-size fields are checked; supported operations are `ntoh` and `hton`, sizes are 2/4/8, and register bounds are enforced. Register contents are not interpreted. Unknown, duplicate, malformed, or invalid attributes preserve opaque data and keep discovery partial. IPC v8 and the shared read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 177 Rust tests, strict Clippy, release/WASM builds, package validation, audit, Playwright and HTTPS regression. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`, so successful live data remains unverified and FR-02 stays PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-byteorder-synthetic-*.png`.
+
+The clean-source Ubuntu 24.04 amd64 package and SPDX SBOM hashes are pinned in `COMPATIBILITY_MATRIX.md`. The package is unsigned and was not installed.
+
 # LSG 0.3.25 — local release-program increment
 
 ## Included in 0.3.25

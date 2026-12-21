@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.26
+**Latest implementation version:** 0.3.27
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The current increment, 0.3.26, adds bounded nftables `masq` and `redir` projections while retaining protocol-register IDs as references instead of claiming they are port values. Full `scripts/ci.sh` passed with 175 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from `1e408844ddf6a1adb4c424c284d6deefe6c812c0` with `source_tree_dirty=false`: package SHA-256 `4c05f64dafc0c0737c62b8b2cef77db3d0695be4ad3e12db2f0a13f5a65bef47`, SBOM SHA-256 `de177ff7fea5b771f0d175f0ceeb50b4dc2cd689de8ef4a8064f5f15c7c15304`; `SHA256SUMS` passed. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The current increment, 0.3.27, adds a bounded Linux v6.12-checked nftables `byteorder` projection. Full `scripts/ci.sh` passed with 177 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for transitive `paste 1.0.15` (RUSTSEC-2024-0436). A clean-source Ubuntu 24.04 amd64 DEB/SBOM and its hashes are recorded in `COMPATIBILITY_MATRIX.md`; the package is unsigned and was not installed. FR-02 and the overall release stay PARTIAL. See [byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md), [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -26,6 +26,10 @@ Version 0.3.25 code is committed as `de17a9ec3731a652fecb8c2bd29ccff7a2114d14`, 
 The shared expression decoder now handles Linux v6.12 nftables `masq` and `redir` NLA layouts. The attributes use different numeric assignments per expression; the projection preserves input order, optional BE32 flags and paired BE32 protocol-register IDs. It validates the known NAT flag mask, wire widths and byte order, duplicates, unknown attributes, register IDs and pair completeness. It does not infer translated ports from register references. IPC v8 and the shared raw-first read-only transport are unchanged.
 
 Full `scripts/ci.sh` passed with 175 Rust tests, fmt, strict Clippy, release/WASM builds, dependency boundaries, `cargo audit`, DEB validation, Browser CI and HTTPS regression. Browser fixtures verify the typed output and synthetic desktop/mobile views. Ten local nftables and ten conntrack requests returned structured `PermissionDenied`; native nftables oracle also returned `PermissionDenied`. Successful live decoding remains NOT TESTED. See [the increment report](FR02_MASQ_REDIR_IMPLEMENTATION.md). No host network, Netfilter, namespace or service state changed.
+
+## Version 0.3.27 increment
+
+Adds the bounded `byteorder` expression projection. Linux v6.12 source accepts `ntoh`/`hton`, sizes 2/4/8 and bounded nonzero lengths; register data remains uninterpreted. Two deterministic tests were added. Full CI passed with 177 workspace tests and the existing formatting, strict lint, release/WASM, browser, HTTPS and audit checks. Ten local nftables and ten conntrack API reads returned `PermissionDenied`, so live discovery is not confirmed. See [the increment report](FR02_BYTEORDER_IMPLEMENTATION.md). The clean-source package hashes are recorded in the compatibility matrix.
 
 ## Version 0.3.25 increment
 
@@ -118,6 +122,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [Administrator guide](ADMINISTRATOR_GUIDE_RU.md)
 - [Release notes](RELEASE_NOTES.md)
 - [FR-02 typed expression projection report](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
+- [FR-02 `byteorder` expression report](FR02_BYTEORDER_IMPLEMENTATION.md)
 - [FR-02 `ct` expression report](FR02_CT_EXPRESSION_IMPLEMENTATION.md)
 - [FR-02 object-reference expression report](FR02_OBJREF_IMPLEMENTATION.md)
 - [FR-02 set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md)

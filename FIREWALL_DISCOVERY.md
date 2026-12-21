@@ -4,6 +4,8 @@
 
 Версия 0.3.26 добавляет bounded projections для nftables `masq` и `redir`. Разные NLA layouts сверены с Linux v6.12 и локальным UAPI: BE32 flags могут отсутствовать, а протокольные регистры представлены только парой BE32 IDs. Порядок и исходные идентификаторы сохраняются; значения портов не выводятся из ID регистров. Неизвестные, повторяющиеся, malformed поля и неполная пара оставляют projection partial. См. [FR-02 masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md).
 
+Версия 0.3.27 добавляет bounded `byteorder` projection. Поля сверены с Linux v6.12 `nft_byteorder.c` и `nf_tables_api.c`: dump обязателен для source/destination registers, operation, byte length и element size; поддерживаются `ntoh`/`hton`, size 2/4/8, длина 1–255 и register-window bounds. Kernel implementation принимает size 8, несмотря на более узкий комментарий UAPI; validation следует коду `nft_byteorder_init`. Register IDs не раскрывают и не преобразуют данные. См. [FR-02 byteorder report](FR02_BYTEORDER_IMPLEMENTATION.md).
+
 ## Путь данных
 
 ```text

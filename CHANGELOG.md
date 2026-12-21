@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.27: adds bounded typed nftables `byteorder` projection. Required BE32 operator/register/length/size fields, supported operators, byte sizes 2/4/8, nonzero U8-bounded length and register-window bounds are checked. Unknown, duplicate, malformed or invalid fields remain OPAQUE/PARTIAL. Register data is not interpreted. IPC v8 and shared read-only transport are unchanged.
 - Version 0.3.26: adds bounded typed nftables `masq` and `redir` projections. Optional network-order flags and paired protocol-register references preserve source order; unknown flags/attributes, duplicates, malformed values, and incomplete register pairs remain OPAQUE/PARTIAL. Register references are not presented as decoded port values. IPC v8 and the shared read-only transport are unchanged.
 - Version 0.3.25: adds bounded typed nftables `limit` and `quota` expression projection. BE64/BE32 wire fields, packet/byte type, flags, quota bounds, padding and duplicate/order behavior are checked. Unknown or malformed data remains opaque/partial. IPC v8 and shared read-only transport are unchanged.
 - Version 0.3.24: adds bounded typed nftables `fib` expression projection for destination register, result and flags. BE32/byte-order, register/result enums, required and duplicate fields, supported flag mask and kernel-compatible flag combinations are checked. Unknown fields and future typed expression variants make the projection incomplete. IPC v8 and the shared read-only transport are unchanged.
