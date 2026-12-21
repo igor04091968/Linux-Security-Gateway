@@ -31,9 +31,11 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.12 дополняет `immediate` expressions распознанными nftables verdict codes (включая ACCEPT/DROP и внутренние continue/break/jump/goto/return) и chain name/ID references. Порядок атрибутов сохранён; отсутствующий target у jump/goto, повторные, неизвестные и неподдерживаемые значения оставляют выражение OPAQUE. Это структурная запись действий, а не интерпретатор control-flow: все rule records остаются READ ONLY/OPAQUE на уровне полного правила.
 
+Версия 0.3.13 декодирует поддержанные flowtable атрибуты: table/name/handle, hook number/priority, упорядоченный список hook devices, reference count и flags hardware offload/flow counters. Вложенные NLA ограничены 8 KiB и 32 устройствами; некорректные длины, строки, дубли, неизвестные атрибуты/flags и переполнение помечают запись PARTIAL. Данные идут через существующий generic typed DTO и IPC v8; raw datagrams остаются только в ограниченном agent capture.
+
 Повторяющиеся атрибуты и элементы сохраняют исходный порядок. Дубли, неизвестные NLA, userdata, вложенные descriptions/expressions, неподдержанные `KEY_END`, неизвестные flags, oversized values и превышение лимита помечают запись/подсистему PARTIAL/OPAQUE. Исходные datagrams остаются только в агентском capture; API получает ограниченную typed projection. Вердикт-коды и ссылки verdict-map сохраняются в пределах типов decoder, но фактический поток правил/цепочек и полная NAT/verdict семантика не вычисляются.
 
-Полное семантическое представление выражений, NAT, verdict graph, counters, stateful objects и flowtable device associations всё ещё отсутствует. Эти конструкции обозначаются OPAQUE; subsystem и общий snapshot получают PARTIAL. Отображение kind `set_or_map`/`map` остаётся классификацией по доступным SET attributes и не заменяет полный map semantics.
+Полное семантическое представление выражений, NAT, verdict graph, counters и stateful objects всё ещё отсутствует. Эти конструкции обозначаются OPAQUE; subsystem и общий snapshot получают PARTIAL. Отображение kind `set_or_map`/`map` остаётся классификацией по доступным SET attributes и не заменяет полный map semantics.
 
 ## Включение для локальной разработки
 

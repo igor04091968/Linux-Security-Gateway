@@ -2,14 +2,14 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.12
+**Latest implementation version:** 0.3.13
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
 ## Baseline and drift
 
-The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. At the start of the program, actual HEAD was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. Later FR-02 increments through 0.3.11 ended at documentation commit `1689a327ab8caad2f542556bc439de718e437e9f`, the baseline for 0.3.12. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
+The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. At the start of the program, actual HEAD was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. Later FR-02 increments through 0.3.11 ended at documentation commit `1689a327ab8caad2f542556bc439de718e437e9f`; 0.3.12 ended at documentation commit `63334623f61ec87c65d850c4914c010257efccaa` and implementation commit `971d95153477dbd24bfa49324c6af89185fd3401`. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
 
-The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Versions 0.3.9–0.3.11 add bounded set/map, interval, NAT and counter projections; version 0.3.12 adds nested rule verdict fields. See the [set/map](FR02_SET_PROJECTION_IMPLEMENTATION.md), [interval-set](FR02_INTERVAL_SET_IMPLEMENTATION.md), [NAT/counter](FR02_NAT_COUNTER_IMPLEMENTATION.md), and [verdict](FR02_VERDICT_IMPLEMENTATION.md) reports.
+The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Versions 0.3.9–0.3.11 add bounded set/map, interval, NAT and counter projections; 0.3.12 adds nested rule verdict fields; 0.3.13 adds flowtable metadata and device references. See the [set/map](FR02_SET_PROJECTION_IMPLEMENTATION.md), [interval-set](FR02_INTERVAL_SET_IMPLEMENTATION.md), [NAT/counter](FR02_NAT_COUNTER_IMPLEMENTATION.md), [verdict](FR02_VERDICT_IMPLEMENTATION.md), and [flowtable](FR02_FLOWTABLE_IMPLEMENTATION.md) reports.
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
@@ -41,9 +41,11 @@ Version 0.3.11 recognizes a constrained subset of `nat` and `counter` expression
 
 Version 0.3.12 projects supported nested `immediate` verdict codes, chain names, and chain IDs through the existing DTO. Unsupported codes, duplicate or unknown fields, missing verdicts and jump/goto without a target remain OPAQUE/PARTIAL. This does not trace register values or compute the rule-set control-flow result.
 
+Version 0.3.13 projects bounded flowtable names, tables, handles, hook metadata, ordered device names, reference counts and known offload/counter flags. Unknown, duplicate, malformed and oversized nested fields remain OPAQUE/PARTIAL. It does not prove offload activation or interpret packet flow.
+
 ## Verification
 
-Version 0.3.12 verification passed. The full CI completed with exit 0 and 142 Rust tests; the independent runtime reads were denied by local permissions. See [the focused report](FR02_VERDICT_IMPLEMENTATION.md).
+Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; nftables runtime reads were denied by local permissions. See the [focused report](FR02_FLOWTABLE_IMPLEMENTATION.md). Clean-source package evidence is added after the implementation commit.
 
 The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
 
@@ -84,6 +86,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md)
 - [FR-02 NAT/counter projection report](FR02_NAT_COUNTER_IMPLEMENTATION.md)
 - [FR-02 verdict projection report](FR02_VERDICT_IMPLEMENTATION.md)
+- [FR-02 flowtable projection report](FR02_FLOWTABLE_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.12/`

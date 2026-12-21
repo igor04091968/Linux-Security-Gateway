@@ -1,17 +1,21 @@
-# LSG 0.3.12 — local release-program increment
+# LSG 0.3.13 — local release-program increment
 
-## Included in 0.3.12
+## Included in 0.3.13
 
-- Read-only `immediate` expression projection exposes supported nftables verdict codes and chain name/ID references in source order.
-- Unknown or duplicate fields, unknown verdicts, missing codes, and jump/goto without a target stay OPAQUE/PARTIAL; complete rule semantics and Apply remain unavailable.
+- Read-only flowtable discovery exposes supported table/name/handle, hook number/priority, ordered device references, reference count and known offload/counter flags using IPC v8.
+- Nested attributes are length-checked and bounded. Unknown, repeated, malformed and oversized fields remain OPAQUE/PARTIAL.
 
 ## Verification
 
-`scripts/ci.sh` passed with exit 0 and 142 Rust tests. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, audit, package validation, Playwright and HTTPS regression passed. Ten local unprivileged nftables reads and the independent `nft` oracle returned `PermissionDenied`, so live nftables data remains unverified. Synthetic desktop and mobile screenshots are under `docs/evidence/`.
+`scripts/ci.sh` passed with exit 0 and 146 Rust tests. Fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, audit, package validation, Playwright and HTTPS regression passed. Ten local unprivileged nftables reads and the independent `nft` oracle returned `PermissionDenied`; live flowtable data remains unverified. Synthetic desktop and mobile screenshots are under `docs/evidence/`.
 
-Clean-source Ubuntu 24.04 amd64 package from commit `971d95153477dbd24bfa49324c6af89185fd3401` has SHA-256 `ae89303eac1ac99ad74c7df765f52fedb7c2204077959846aa50a54ffa17a9b4`. SPDX SBOM SHA-256 is `295136f9f00765dbbb930f6e5d1e2341cf53529254fecf03ab9b5733698aa928`. The manifest records `source_tree_dirty=false`; checksums were verified. The package is unsigned and was not installed.
+The in-CI Ubuntu 24.04 amd64 package was built from a dirty source tree and is not a release artifact. A clean-source package rebuild follows the implementation commit. FR-02 and the release remain PARTIAL. The projection does not prove hardware offload is active or interpret packet flow. No host firewall, route, interface, service or namespace was changed.
 
-FR-02 and the release remain PARTIAL. Live Netfilter reads are still subject to local kernel permission. No host firewall, route, interface, service or namespace was changed.
+## Earlier increment: 0.3.12
+
+The read-only `immediate` projection exposes supported nftables verdict codes and chain name/ID references in source order. Unknown/duplicate fields, unsupported codes and incomplete jump/goto targets remain OPAQUE/PARTIAL; rule control flow is not evaluated.
+
+`scripts/ci.sh` passed with exit 0 and 142 Rust tests. Ten local unprivileged nftables reads and the independent `nft` oracle returned `PermissionDenied`; live nftables data remains unverified. The clean-source Ubuntu 24.04 amd64 package from commit `971d95153477dbd24bfa49324c6af89185fd3401` has SHA-256 `ae89303eac1ac99ad74c7df765f52fedb7c2204077959846aa50a54ffa17a9b4`. SPDX SBOM SHA-256 is `295136f9f00765dbbb930f6e5d1e2341cf53529254fecf03ab9b5733698aa928`. The package is unsigned and was not installed.
 
 ## Earlier increment: 0.3.11
 
