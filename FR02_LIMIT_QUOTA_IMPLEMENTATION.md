@@ -21,6 +21,6 @@ Both are bounded structural projections. They do not evaluate packet flow or app
 - Synthetic Browser CI displays both projections at 1440×900 and 390×844. Screenshots: `docs/evidence/nftables-limit-quota-expression-synthetic-1440x900.png` and `docs/evidence/nftables-limit-quota-expression-synthetic-390x844.png`; both were visually inspected.
 - Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`. These verify denied-read handling only; successful live decoding and independent nftables comparison are NOT TESTED.
 - `cargo audit` reported no known vulnerable dependency; one allowed unmaintained dependency advisory remains for `paste 1.0.15` (`RUSTSEC-2024-0436`).
-- CI package validation passed. The clean-source package is recorded after the documentation commit.
+- A clean-source package was rebuilt via `scripts/package-release.sh --no-build` from `3c63be1e7791f1c245d995012e9d8c999f9fa435`; its manifest records `source_tree_dirty=false`. `SHA256SUMS` verification passed. DEB SHA-256: `b389a9430896711fe95ab9ef417d33ea54d687cb9e5a93ec6448a4c10e0d1769`; SPDX SBOM SHA-256: `56c4fec1b8521ea2255ff66bb241fb427c230011a61913f4f57e7d954a42e509`. The package is unsigned and was not installed.
 
 FR-02 and Release 1.0 remain PARTIAL. No network, Netfilter, namespace, or service state changed; no package was installed.

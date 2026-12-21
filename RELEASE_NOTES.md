@@ -6,7 +6,7 @@ Adds bounded typed projections for nftables `limit` and `quota` expressions. The
 
 Full `scripts/ci.sh` passed with 173 workspace Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; live decoding remains unverified, so FR-02 and the release stay PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-limit-quota-expression-synthetic-*.png`.
 
-The clean-source Ubuntu 24.04 amd64 package and checksums are recorded in the implementation report after the docs commit. The package is unsigned and was not installed.
+The clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from `3c63be1e7791f1c245d995012e9d8c999f9fa435` with `source_tree_dirty=false`. DEB SHA-256: `b389a9430896711fe95ab9ef417d33ea54d687cb9e5a93ec6448a4c10e0d1769`; SPDX SBOM SHA-256: `56c4fec1b8521ea2255ff66bb241fb427c230011a61913f4f57e7d954a42e509`. `SHA256SUMS` passed. The package is unsigned and was not installed.
 
 # LSG 0.3.24 — local release-program increment
 
