@@ -870,6 +870,14 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("quota", "quota") => {
                 projection_complete &= project_quota_expression(values, &mut attributes);
             }
+            ("masq", "masq") => {
+                projection_complete &=
+                    project_nat_port_expression(values, &mut attributes, 1, 2, 3);
+            }
+            ("redir", "redir") => {
+                projection_complete &=
+                    project_nat_port_expression(values, &mut attributes, 3, 1, 2);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -2009,6 +2017,101 @@ fn project_quota_expression(
             .zip(quota)
             .is_some_and(|(used, limit)| used <= limit);
     complete
+}
+
+fn project_nat_port_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+    flags_kind: u16,
+    min_kind: u16,
+    max_kind: u16,
+) -> bool {
+    // Linux v6.12 nft_masq_dump/nft_redir_dump emit optional BE32 flags and
+    // an optional pair of BE32 register identifiers. Register contents live
+    // elsewhere in the rule's register dataflow; this is not a port number.
+    const NAT_RANGE_FLAG_MASK: u32 = 0x7f;
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen_flags = false;
+    let mut seen_min = false;
+    let mut seen_max = false;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let (field, text, valid, duplicate) = match kind {
+            kind if kind == flags_kind => {
+                let duplicate = seen_flags;
+                seen_flags = true;
+                let flags = read_nla_be_u32(value);
+                (
+                    "flags",
+                    flags.map(nat_range_flags_text),
+                    flags.is_some_and(|flags| flags & !NAT_RANGE_FLAG_MASK == 0),
+                    duplicate,
+                )
+            }
+            kind if kind == min_kind => {
+                let duplicate = seen_min;
+                seen_min = true;
+                let register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "protocol_register_min",
+                    register.map(format_register),
+                    register.is_some_and(|register| !matches!(register, Register::Other(_))),
+                    duplicate,
+                )
+            }
+            kind if kind == max_kind => {
+                let duplicate = seen_max;
+                seen_max = true;
+                let register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "protocol_register_max",
+                    register.map(format_register),
+                    register.is_some_and(|register| !matches!(register, Register::Other(_))),
+                    duplicate,
+                )
+            }
+            _ => ("unknown", None, false, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    let registers_are_paired = seen_min == seen_max;
+    if !registers_are_paired {
+        complete = false;
+        for attribute in output.iter_mut() {
+            if matches!(attribute.kind & NLA_TYPE_MASK, kind if kind == min_kind || kind == max_kind)
+            {
+                attribute.recognized = false;
+            }
+        }
+    }
+    complete
+}
+
+fn nat_range_flags_text(flags: u32) -> String {
+    let mut names = Vec::new();
+    for (bit, name) in [
+        (1 << 0, "map_ips"),
+        (1 << 1, "protocol_specified"),
+        (1 << 2, "protocol_random"),
+        (1 << 3, "persistent"),
+        (1 << 4, "protocol_random_fully"),
+        (1 << 5, "protocol_offset"),
+        (1 << 6, "netmap"),
+    ] {
+        if flags & bit != 0 {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        format!("0x{flags:08x}")
+    } else {
+        format!("0x{flags:08x} ({})", names.join(","))
+    }
 }
 
 fn fib_result_name(result: u32) -> Option<&'static str> {
@@ -3288,6 +3391,86 @@ mod tests {
         unknown.push(DefaultNla::new(99, vec![1]));
         assert!(!project_quota(unknown).decoded);
         assert!(!project_quota(vec![be64(1, 100), be32(2, 0)]).decoded);
+    }
+
+    #[test]
+    fn masq_and_redir_preserve_kernel_nla_layout_and_optional_fields() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let masq = Expressions::Other {
+            expression_type: "masq".into(),
+            attributes: vec![be32(1, 0x43), be32(2, 1), be32(3, 2)],
+        };
+        let projection = project_expression("masq".into(), &masq);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "flags");
+        assert_eq!(
+            projection.attributes[0].value.as_deref(),
+            Some("0x00000043 (map_ips,protocol_specified,netmap)")
+        );
+        assert_eq!(projection.attributes[1].field, "protocol_register_min");
+        assert_eq!(projection.attributes[2].field, "protocol_register_max");
+        let mut wire = vec![0; masq.buffer_len()];
+        masq.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("masq".into())).unwrap();
+        assert_eq!(project_expression("masq".into(), &parsed), projection);
+
+        // Linux omits zero-valued flags on dump. An absent flags field stays
+        // absent in the projection; the decoder does not synthesize a value.
+        let redir = Expressions::Other {
+            expression_type: "redir".into(),
+            attributes: vec![be32(1, 2), be32(2, 1)],
+        };
+        let projection = project_expression("redir".into(), &redir);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes.len(), 2);
+        assert_eq!(projection.attributes[0].kind, 1 | NLA_F_NET_BYTEORDER);
+        assert_eq!(projection.attributes[0].field, "protocol_register_min");
+
+        let empty_masq = Expressions::Other {
+            expression_type: "masq".into(),
+            attributes: vec![],
+        };
+        assert!(project_expression("masq".into(), &empty_masq).decoded);
+    }
+
+    #[test]
+    fn masq_and_redir_reject_unknown_duplicate_malformed_and_unpaired_fields() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |name: &str, attributes| {
+            project_expression(
+                name.into(),
+                &Expressions::Other {
+                    expression_type: name.into(),
+                    attributes,
+                },
+            )
+        };
+
+        assert!(!project("masq", vec![be32(1, 0x80)]).decoded);
+        assert!(!project("masq", vec![be32(1, 1), be32(1, 1)]).decoded);
+        assert!(!project("masq", vec![be32(2, 1)]).decoded);
+        assert!(!project("redir", vec![be32(1, 1)]).decoded);
+        assert!(!project("redir", vec![be32(1, 1), be32(2, 2), be32(3, 0x80)]).decoded);
+        assert!(
+            !project(
+                "redir",
+                vec![DefaultNla::new(3, 0_u32.to_be_bytes().to_vec())]
+            )
+            .decoded
+        );
+        assert!(
+            !project(
+                "masq",
+                vec![be32(2, 1), be32(3, 2), DefaultNla::new(99, vec![0xaa])]
+            )
+            .decoded
+        );
+        assert!(!project("masq", vec![be32(2, 1), be32(2, 2), be32(3, 3)]).decoded);
+        assert!(!project("redir", vec![be32(1, u32::MAX), be32(2, 1)]).decoded);
     }
 
     #[test]
