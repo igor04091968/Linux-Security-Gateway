@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.25: adds bounded typed nftables `limit` and `quota` expression projection. BE64/BE32 wire fields, packet/byte type, flags, quota bounds, padding and duplicate/order behavior are checked. Unknown or malformed data remains opaque/partial. IPC v8 and shared read-only transport are unchanged.
 - Version 0.3.24: adds bounded typed nftables `fib` expression projection for destination register, result and flags. BE32/byte-order, register/result enums, required and duplicate fields, supported flag mask and kernel-compatible flag combinations are checked. Unknown fields and future typed expression variants make the projection incomplete. IPC v8 and the shared read-only transport are unchanged.
 - Version 0.3.23: adds bounded typed nftables `objref` projection for immediate named-object and set-map references. Object type/register widths, byte order, names, duplicates, required fields, and mode exclusivity are checked. Transaction-only `SET_ID` remains opaque; IPC v8 is unchanged.
 - Version 0.3.22: adds bounded typed nftables `ct` expression projection with getter/setter mode, BE32 key/register IDs, U8 direction, and key-dependent selector checks. Unknown, duplicate, malformed, unsupported, or incompatible values remain OPAQUE/PARTIAL. IPC v8 is unchanged.

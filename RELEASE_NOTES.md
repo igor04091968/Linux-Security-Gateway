@@ -1,3 +1,13 @@
+# LSG 0.3.25 — local release-program increment
+
+## Included in 0.3.25
+
+Adds bounded typed projections for nftables `limit` and `quota` expressions. The decoder checks Linux v6.12 BE64/BE32 encodings, packet/byte mode, supported flags, padding, quota bounds, and required fields. Unknown, duplicate or malformed values stay OPAQUE/PARTIAL. IPC v8 and the shared read-only request path are unchanged.
+
+Full `scripts/ci.sh` passed with 173 workspace Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; live decoding remains unverified, so FR-02 and the release stay PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-limit-quota-expression-synthetic-*.png`.
+
+The clean-source Ubuntu 24.04 amd64 package and checksums are recorded in the implementation report after the docs commit. The package is unsigned and was not installed.
+
 # LSG 0.3.24 — local release-program increment
 
 ## Included in 0.3.24

@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.24
+**Latest implementation version:** 0.3.25
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The current increment, 0.3.24, adds bounded nftables `fib` expression projection and fails closed for unhandled future typed expression variants. Full `scripts/ci.sh` passed with 171 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The clean-source Ubuntu 24.04 amd64 package was rebuilt from `d2b227112f311877064340f250e3b09ad8d569b7`; the manifest records `source_tree_dirty=false`. DEB SHA-256 `cec7d979fb500f2f4faeafd56fdde48b02cc758471154f664cbf554c3bc4a3de`, SPDX SBOM SHA-256 `cbd6c8743a5d69cfe930faf689d2c3c6e13e21e3c2f5276f8edca1927ad9869d`; `SHA256SUMS` passed. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The current increment, 0.3.25, adds bounded `limit` and `quota` nftables expression projections. Full `scripts/ci.sh` passed with 173 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The clean-source Ubuntu 24.04 amd64 package is recorded after the documentation commit. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -18,6 +18,14 @@ Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PA
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 
 Version 0.3.24 code is committed as `14bc1ae710cace39caa6e8260b00e08295bb5b3d`, from baseline `d4ccff59b91f889fbea75f7d73d9ecc35c41fa72`. Its implementation report records the fixtures, screenshots, runtime limitation, and full CI result.
+
+Version 0.3.25 code is committed as `de17a9ec3731a652fecb8c2bd29ccff7a2114d14`, from baseline `4c78d13f516236fccffe3be647ac5cf578600a9e`. Its report records the kernel layouts, offline fixtures, screenshots, CI evidence and runtime limitation.
+
+## Version 0.3.25 increment
+
+The nftables `limit` and `quota` expression projections validate kernel BE64/BE32 layouts, expected flags and enums, repeated alignment padding, required fields, and quota bounds. They expose bounded rule fields through the existing API/IPC projection; they do not execute packet flow or mutate state. IPC v8 and the common read-only transport are unchanged.
+
+Verification passed with 173 workspace tests, fmt, strict Rust/WASM Clippy, release/WASM build, dependency boundaries, cargo audit, package validation, Playwright desktop/mobile, and HTTPS regression. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live decoding remains NOT TESTED. Clean-source package hashes follow the documentation commit in [the FR-02 report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md). No host network or service state changed.
 
 ## Version 0.3.24 increment
 
