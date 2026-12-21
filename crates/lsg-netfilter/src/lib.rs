@@ -6,8 +6,8 @@
 
 use netlink_packet_core::ParseableParametrized;
 use netlink_packet_core::{
-    DefaultNla, NLA_TYPE_MASK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage,
-    NetlinkPayload, Nla,
+    DefaultNla, NLA_F_NET_BYTEORDER, NLA_TYPE_MASK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader,
+    NetlinkMessage, NetlinkPayload, Nla,
 };
 use netlink_packet_netfilter::{
     NetfilterHeader, NetfilterMessage, NetfilterMessageInner, NetfilterProtoFamily,
@@ -846,6 +846,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("nat", "nat") => {
                 projection_complete &= project_nat_expression(values, &mut attributes);
             }
+            ("reject", "reject") => {
+                projection_complete &= project_reject_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -1036,6 +1039,111 @@ fn project_nat_expression(
     }
     complete &= seen[1] && seen[2];
     complete
+}
+
+fn project_reject_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_reject uses a BE32 type and U8 ICMP code. ICMP and
+    // ICMPX require a code; TCP RST does not dump one. Keep the code numeric:
+    // its interpretation depends on the reject type and packet family.
+    const REJECT_TYPE: u16 = 1;
+    const REJECT_ICMP_CODE: u16 = 2;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen_type = false;
+    let mut seen_code = false;
+    let mut reject_type = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = match kind {
+            REJECT_TYPE => {
+                let duplicate = seen_type;
+                seen_type = true;
+                duplicate
+            }
+            REJECT_ICMP_CODE => {
+                let duplicate = seen_code;
+                seen_code = true;
+                duplicate
+            }
+            _ => false,
+        };
+
+        let (field, text, valid) = match kind {
+            REJECT_TYPE => {
+                let value = read_nla_be_u32(value);
+                let label = value.map(|value| match value {
+                    0 => "icmp_unreachable",
+                    1 => "tcp_reset",
+                    2 => "icmpx_unreachable",
+                    _ => "unknown",
+                });
+                let valid = value.is_some_and(|value| value <= 2);
+                reject_type = value.filter(|value| *value <= 2);
+                (
+                    "reject_type",
+                    label.map(|label| match value {
+                        Some(code) => format!("{label} ({code})"),
+                        None => label.to_owned(),
+                    }),
+                    raw_kind == (REJECT_TYPE | NLA_F_NET_BYTEORDER) && valid,
+                )
+            }
+            REJECT_ICMP_CODE => {
+                let number = read_nla_u8(value);
+                (
+                    "icmp_code",
+                    number.map(|number| number.to_string()),
+                    raw_kind == REJECT_ICMP_CODE && number.is_some(),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen_type && reject_type.is_some();
+    match reject_type {
+        Some(0 | 2) => complete &= seen_code,
+        Some(1) => {
+            if seen_code {
+                complete = false;
+                if let Some(attribute) = output
+                    .iter_mut()
+                    .rev()
+                    .find(|attribute| attribute.kind & NLA_TYPE_MASK == REJECT_ICMP_CODE)
+                {
+                    attribute.recognized = false;
+                }
+            }
+        }
+        _ => complete = false,
+    }
+    complete
+}
+
+fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
+    if value.value_len() != 4 {
+        return None;
+    }
+    let mut bytes = [0; 4];
+    value.emit_value(&mut bytes);
+    Some(u32::from_be_bytes(bytes))
+}
+
+fn read_nla_u8(value: &DefaultNla) -> Option<u8> {
+    if value.value_len() != 1 {
+        return None;
+    }
+    let mut byte = [0; 1];
+    value.emit_value(&mut byte);
+    Some(byte[0])
 }
 
 fn nat_register_attribute(
@@ -1301,6 +1409,125 @@ mod tests {
         assert!(!duplicate_and_unknown.attributes[1].recognized);
         assert_eq!(duplicate_and_unknown.attributes[3].field, "unknown");
         assert_eq!(duplicate_and_unknown.attributes[3].value, None);
+    }
+
+    #[test]
+    fn reject_expression_projects_kernel_types_codes_and_network_order() {
+        let expression = Expressions::Other {
+            expression_type: "reject".into(),
+            attributes: vec![
+                DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 2_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(2, vec![3]),
+            ],
+        };
+        let projection = project_expression("reject".into(), &expression);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes.len(), 2);
+        assert_eq!(projection.attributes[0].field, "reject_type");
+        assert_eq!(
+            projection.attributes[0].value.as_deref(),
+            Some("icmpx_unreachable (2)")
+        );
+        assert_eq!(projection.attributes[1].field, "icmp_code");
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("3"));
+
+        let tcp_reset = project_expression(
+            "reject".into(),
+            &Expressions::Other {
+                expression_type: "reject".into(),
+                attributes: vec![DefaultNla::new(
+                    1 | NLA_F_NET_BYTEORDER,
+                    1_u32.to_be_bytes().to_vec(),
+                )],
+            },
+        );
+        assert!(tcp_reset.decoded);
+        assert_eq!(
+            tcp_reset.attributes[0].value.as_deref(),
+            Some("tcp_reset (1)")
+        );
+
+        let icmp = project_expression(
+            "reject".into(),
+            &Expressions::Other {
+                expression_type: "reject".into(),
+                attributes: vec![
+                    DefaultNla::new(2, vec![13]),
+                    DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 0_u32.to_be_bytes().to_vec()),
+                ],
+            },
+        );
+        assert!(icmp.decoded);
+        assert_eq!(icmp.attributes[0].field, "icmp_code");
+        assert_eq!(icmp.attributes[1].field, "reject_type");
+
+        let mut wire = vec![0; expression.buffer_len()];
+        expression.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("reject".into())).unwrap();
+        assert_eq!(project_expression("reject".into(), &parsed), projection);
+    }
+
+    #[test]
+    fn reject_expression_unknown_duplicate_and_malformed_fields_stay_partial() {
+        let valid_type = || DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 0_u32.to_be_bytes().to_vec());
+        let project = |attributes| {
+            project_expression(
+                "reject".into(),
+                &Expressions::Other {
+                    expression_type: "reject".into(),
+                    attributes,
+                },
+            )
+        };
+
+        let missing_code = project(vec![valid_type()]);
+        assert!(!missing_code.decoded);
+
+        let unknown_type = project(vec![DefaultNla::new(
+            1 | NLA_F_NET_BYTEORDER,
+            77_u32.to_be_bytes().to_vec(),
+        )]);
+        assert!(!unknown_type.decoded);
+        assert_eq!(
+            unknown_type.attributes[0].value.as_deref(),
+            Some("unknown (77)")
+        );
+
+        let missing_byte_order = project(vec![DefaultNla::new(1, 0_u32.to_ne_bytes().to_vec())]);
+        assert!(!missing_byte_order.decoded);
+        assert!(!missing_byte_order.attributes[0].recognized);
+
+        let malformed_width = project(vec![DefaultNla::new(1 | NLA_F_NET_BYTEORDER, vec![0; 3])]);
+        assert!(!malformed_width.decoded);
+        assert_eq!(malformed_width.attributes[0].value, None);
+
+        let malformed_code = project(vec![valid_type(), DefaultNla::new(2, vec![3, 4])]);
+        assert!(!malformed_code.decoded);
+        assert!(!malformed_code.attributes[1].recognized);
+
+        let duplicate = project(vec![
+            valid_type(),
+            DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 2_u32.to_be_bytes().to_vec()),
+            DefaultNla::new(2, vec![0]),
+        ]);
+        assert!(!duplicate.decoded);
+        assert!(!duplicate.attributes[1].recognized);
+
+        let unknown = project(vec![
+            valid_type(),
+            DefaultNla::new(2, vec![0]),
+            DefaultNla::new(99, vec![0xde, 0xad]),
+        ]);
+        assert!(!unknown.decoded);
+        assert_eq!(unknown.attributes[2].field, "unknown");
+        assert_eq!(unknown.attributes[2].value, None);
+
+        let unexpected_tcp_code = project(vec![
+            DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+            DefaultNla::new(2, vec![0]),
+        ]);
+        assert!(!unexpected_tcp_code.decoded);
+        assert!(!unexpected_tcp_code.attributes[1].recognized);
     }
 
     #[test]

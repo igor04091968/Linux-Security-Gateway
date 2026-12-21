@@ -46,8 +46,8 @@ VERSION=$(cargo metadata --offline --no-deps --format-version 1 --locked \
     | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "lsg-api"))')
 ARCHIVE_ROOT="$ROOT/target/release-artifacts/$VERSION"
 mkdir -p "$ARCHIVE_ROOT"
-STAGE=$(mktemp -d "$ROOT/target/lsg-package.XXXXXX")
-VERIFY_ROOT=$(mktemp -d "$ROOT/target/lsg-verify.XXXXXX")
+STAGE=$(mktemp -d "${TMPDIR:-/tmp}/lsg-package.XXXXXX")
+VERIFY_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/lsg-verify.XXXXXX")
 trap 'rm -rf "$STAGE" "$VERIFY_ROOT"' EXIT HUP INT TERM
 
 install -d -m 0755 \
