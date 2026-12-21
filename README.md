@@ -93,13 +93,13 @@ cargo +1.95.0 test --locked --workspace --exclude lsg-web
 cargo +1.95.0 tree --locked -d
 ```
 
-Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03/04 и FR-02, включая set/map, flowtable, chain, counter, quota, limit и connlimit objects на desktop/mobile. Runtime-снимки не содержат реальную сетевую топологию. Последние отчёты по nftables projection: [quota/limit increment](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md) и [connlimit increment](FR02_CONNLIMIT_IMPLEMENTATION.md). Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
+Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03/04 и FR-02, включая set/map, flowtable, chain, counter, quota, limit, connlimit и ct_helper objects на desktop/mobile. Runtime-снимки не содержат реальную сетевую топологию. Последние отчёты по nftables projection: [connlimit increment](FR02_CONNLIMIT_IMPLEMENTATION.md) и [ct_helper increment](FR02_CT_HELPER_IMPLEMENTATION.md). Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
 
 Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 
 Routing/Policy/Neighbour discovery работает по тому же локальному пути. Для десяти циклов read-only сверки Routes, RPDB, ARP/NDP и nexthops после полного CI используйте `scripts/test-local-routing.sh`. Harness отказывает под root или при `CAP_NET_ADMIN`, запускает агент/API на loopback/UDS, использует существующий `ip -j` только как независимый локальный oracle и выводит агрегированные количества без адресов, MAC, имён и топологии. Временные данные и процессы удаляются при выходе. Не запускать на production/proxy.
 
-Browser CI также выполняет 10 последовательных read-only запросов conntrack и печатает только статусы, количества записей и длительности. Текущая среда отвечает `PermissionDenied`; эти циклы проверяют обработку отказа, а не live tuple decoding. См. [FR-03 runtime report](FR03_CONNTRACK_RUNTIME_REPORT.md).
+Browser CI 0.3.18 выполнил по 10 последовательных read-only запросов nftables и conntrack и вывел только статусы, количества записей и длительности. nftables отвечает `PermissionDenied`, независимый oracle также denied; conntrack отвечает `PermissionDenied`, его независимый oracle недоступен. Циклы проверяют обработку отказа, а не live decoding. См. [FR-02 report](FR02_CT_HELPER_IMPLEMENTATION.md) и [FR-03 runtime report](FR03_CONNTRACK_RUNTIME_REPORT.md).
 
 ## Защита доступа
 
@@ -144,7 +144,7 @@ Browser CI также выполняет 10 последовательных rea
 
 ## Ограничения
 
-FR-05 содержит ограниченную typed candidate schema и локальную immutable desired-revision chain с atomic audit/CAS. Schema validation остаётся offline-only, desired revision не отражает running host state и не применяет конфигурацию. Ownership/conflict engine, backend validation, Apply/watchdog/rollback и typed per-field editor отсутствуют. Также не закрыты резервное восстановление, межпользовательский privileged IPC, MFA, установка DEB/systemd и production deployment. Native nftables projection остаётся частичной: типизированы доступные поля rules, chains, sets/maps, flowtables и standalone counter/quota/limit/connlimit objects; неизвестные атрибуты и неполные verdict/register/NAT/прочих stateful-object semantics помечаются OPAQUE/PARTIAL. Текущий live runtime доступ к nftables ограничен `PermissionDenied`.
+FR-05 содержит ограниченную typed candidate schema и локальную immutable desired-revision chain с atomic audit/CAS. Schema validation остаётся offline-only, desired revision не отражает running host state и не применяет конфигурацию. Ownership/conflict engine, backend validation, Apply/watchdog/rollback и typed per-field editor отсутствуют. Также не закрыты резервное восстановление, межпользовательский privileged IPC, MFA, установка DEB/systemd и production deployment. Native nftables projection остаётся частичной: типизированы доступные поля rules, chains, sets/maps, flowtables и standalone counter/quota/limit/connlimit/ct_helper objects; неизвестные атрибуты и неполные verdict/register/NAT/прочих stateful-object semantics помечаются OPAQUE/PARTIAL. Текущий live runtime доступ к nftables ограничен `PermissionDenied`.
 
 ## Архитектурные материалы
 
@@ -170,6 +170,7 @@ FR-05 содержит ограниченную typed candidate schema и лок
 - [FR-02 standalone counter-object increment](FR02_COUNTER_OBJECT_IMPLEMENTATION.md)
 - [FR-02 quota/limit object increment](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md)
 - [FR-02 connlimit object increment](FR02_CONNLIMIT_IMPLEMENTATION.md)
+- [FR-02 conntrack helper object increment](FR02_CT_HELPER_IMPLEMENTATION.md)
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
 - [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [ADR-019 candidate configuration store](ARCHITECTURE_DECISION_RECORDS.md#adr-019--revision-checked-candidate-configuration-store)

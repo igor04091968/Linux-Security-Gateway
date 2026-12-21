@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.17
+**Latest implementation version:** 0.3.18
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), and 0.3.17 (connlimit). Version 0.3.17 full CI passed with 157 Rust tests, strict Clippy, release/WASM builds, browser and HTTPS checks, and package validation. The clean Ubuntu 24.04 amd64 DEB was rebuilt from `4f7309f909e94b164c82cad6d831205552710c76` with `source_tree_dirty=false`; DEB SHA-256 is `1dfc1cd9675614ab58f11e9aedeb04d4d1fff07963853a60ac4a7bfbf28cccd2` and SPDX SBOM SHA-256 is `f6438bbb2a715c5f372117475c8fe5ca67cfb50ca3e9201e0f982d68587078c8`. Ten local nftables reads and the independent oracle returned `PermissionDenied`; live firewall data remains unverified. FR-02 and the overall release stay PARTIAL. See [quota/limit evidence](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md) and [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md).
+The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), 0.3.17 (connlimit), and 0.3.18 (ct_helper). Version 0.3.18 full CI passed: 159 Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression and DEB/SBOM validation. Ten sequential nftables reads and the independent oracle returned `PermissionDenied`; ten conntrack reads returned `PermissionDenied`, and the independent conntrack oracle is unavailable. Live firewall/conntrack data remains unverified. The audit has one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). FR-02 and the overall release stay PARTIAL. A clean-source package rebuild and checksum verification are still pending. See [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 

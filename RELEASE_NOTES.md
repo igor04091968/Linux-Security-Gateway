@@ -1,4 +1,12 @@
-# LSG 0.3.17 — local release-program increment
+# LSG 0.3.18 — local release-program increment
+
+## Included in 0.3.18
+
+Standalone nftables `ct_helper` objects now expose the bounded helper name and available L3/L4 protocol fields through existing IPC v8. The L3 protocol remains absent if the kernel did not send it; unknown enum values and malformed/duplicate fields remain OPAQUE/PARTIAL. No helper assignment or Netfilter state is changed.
+
+The schema was verified against Linux v6.12 `net/netfilter/nft_ct.c` and UAPI definitions. This is structural discovery, not proof that a kernel helper module is loaded or that a connection uses it. Live nftables reads remain denied in this development environment; FR-02 and the release remain PARTIAL.
+
+## Earlier increment: 0.3.17
 
 ## Included in 0.3.17
 

@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.18: adds bounded standalone nftables `ct_helper` projection for the helper name and available L3/L4 protocols. Optional L3 stays absent when not sent; unknown, duplicate, malformed and unsupported fields remain OPAQUE/PARTIAL. IPC v8 is unchanged.
 - Version 0.3.17: adds bounded standalone nftables `connlimit` projection with the required network-order 32-bit limit and optional inversion flag. Missing flags stay absent; unknown flags/attributes, duplicates and malformed data remain OPAQUE/PARTIAL. IPC v8 is unchanged.
 - Version 0.3.16: adds bounded standalone nftables quota and limit object projections with verified network-order widths, values, and supported flags. Unknown, duplicate, malformed and oversized data remains OPAQUE/PARTIAL; typed IPC v8 is unchanged.
 - Version 0.3.15: corrected big-endian decoding for nftables flowtable/object scalar fields, added bounded standalone counter-object projection with 64-bit counters, and capped projected text fields. Synthetic desktop/mobile browser evidence was added; native firewall reads remain blocked by local `PermissionDenied`.
