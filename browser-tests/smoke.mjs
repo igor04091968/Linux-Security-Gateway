@@ -674,10 +674,14 @@ try {
       source: 'synthetic_browser_fixture',
       state: 'partial',
       raw_capture_complete: true,
-      record_count: 2,
+      record_count: 3,
       offset: 0,
       limit: 50,
-      statuses: [{ subsystem: 'rules', state: 'partial', record_count: 1, error_code: 'opaque_attributes_or_expressions' }, { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' }],
+      statuses: [
+        { subsystem: 'rules', state: 'partial', record_count: 1, error_code: 'opaque_attributes_or_expressions' },
+        { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' },
+        { subsystem: 'flowtables', state: 'complete', record_count: 1, error_code: null },
+      ],
       records: [{
         source_order: 0,
         kind: 'rule',
@@ -745,6 +749,29 @@ try {
         }],
         attribute_kinds: [1, 2, 3],
         opaque: false,
+      }, {
+        source_order: 2,
+        kind: 'flowtable',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'fastpath',
+        handle: '18446744073709551615',
+        expressions: [],
+        expression_details: [],
+        attributes: [
+          { kind: 1, field: 'table', value: 'synthetic_table', recognized: true },
+          { kind: 2, field: 'name', value: 'fastpath', recognized: true },
+          { kind: 32771, field: 'hook', value: 'present', recognized: true },
+          { kind: 1, field: 'hook_number', value: '0', recognized: true },
+          { kind: 2, field: 'hook_priority', value: '10', recognized: true },
+          { kind: 1, field: 'hook_device', value: 'edge-fixture', recognized: true },
+          { kind: 7, field: 'flags', value: '0x00000001', recognized: true },
+          { kind: 7, field: 'hardware_offload', value: 'enabled', recognized: true },
+        ],
+        set_elements: [],
+        attribute_kinds: [1, 2, 32771, 4, 5, 7],
+        opaque: false,
       }],
     }),
   }));
@@ -755,10 +782,13 @@ try {
   await page.getByText('nat(type=snat (0); family=ipv4 (2); address_register_min=Reg1 (1); flags=0x00000003)', { exact: false }).waitFor();
   await page.getByText('counter(bytes=4294967297; packets=8589934594)', { exact: false }).waitFor();
   await page.getByText('immediate(verdict=jump; chain=accepted; chain_id=4294967295)', { exact: false }).waitFor();
+  await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
+  await take(page, 'nftables-flowtable-synthetic-1440x900.png');
+  await page.getByRole('row').filter({ hasText: 'fastpath' }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
   const mobileTable = page.locator('.table-wrap');
@@ -777,6 +807,11 @@ try {
     'mobile range row must be visible in the screenshot viewport');
   await page.waitForTimeout(100);
   await take(page, 'nftables-expression-synthetic-390x844.png');
+  const mobileFlowtableRow = page.locator('.routing-table tbody tr').nth(2);
+  await mobileFlowtableRow.scrollIntoViewIfNeeded();
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await page.waitForTimeout(100);
+  await take(page, 'nftables-flowtable-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 
