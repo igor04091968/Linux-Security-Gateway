@@ -45,7 +45,7 @@ sha2 = "=0.10.9"
 sqlx = { version = "=0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
 rcgen = "=0.13.2"
 rustls-pemfile = "=2.2.0"
-rpassword = "=7.4.0"
+rpassword = "=7.5.0"
 [profile.dev]
 debug = 0
 incremental = false
