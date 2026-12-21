@@ -16,7 +16,7 @@ The projection validates NLA flags, numeric widths, enum values and duplicate fi
 - Full `scripts/ci.sh` passed with exit 0: 140 workspace tests, fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, cargo audit, package validation, Playwright and HTTPS regression.
 - Browser verification checked synthetic NAT/counter display at 1440×900 and 390×844. The mobile expression-column screenshot is `docs/evidence/nftables-expression-nat-mobile-390x844.png`.
 - Ten local unprivileged runtime cycles and the independent `nft` oracle returned structured `PermissionDenied`. No live nftables data was obtained; the smoke verifies error handling only.
-- A clean-source package check follows after the implementation commit; package signatures and installation are outside this increment.
+- The Ubuntu 24.04 amd64 DEB, SPDX 2.3 SBOM and SHA-256 manifest validate from clean source commit `ac99172b8b5f4ff31e4899aee5091157b3905d62` (`source_tree_dirty=false`). DEB SHA-256: `84dd97f74e74b3c7b7eaef2c5f84a7121ff4719babf29f2f2c88406ba0e1c739`; SBOM SHA-256: `8e94c654d3819d20635c1fc4185eef036966c0cfc61cc2ceb26c34aa52a35cf0`. The package is unsigned and was not installed.
 
 ## Limits
 

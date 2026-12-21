@@ -9,7 +9,7 @@
 
 `cargo fmt --check`, strict Rust/WASM Clippy, all 140 workspace tests, release and WASM builds, `cargo audit`, package validation, Playwright, and HTTPS regression passed in `scripts/ci.sh` (exit 0). Browser fixtures rendered NAT and wide counter fields in DEMO at desktop and mobile sizes. Ten local read-only Netfilter cycles and the independent native oracle returned `PermissionDenied`; live firewall discovery remains PARTIAL. `cargo audit` found no known vulnerable dependency and retained the allowed `paste 1.0.15` unmaintained advisory (`RUSTSEC-2024-0436`).
 
-FR-02 and the release remain PARTIAL. The clean-source local package and manifest are generated after the implementation commit. No live firewall data was obtained under the available local permissions. No host firewall, route, interface, service or namespace was changed.
+FR-02 and the release remain PARTIAL. Clean-source DEB SHA-256 is `84dd97f74e74b3c7b7eaef2c5f84a7121ff4719babf29f2f2c88406ba0e1c739`; SPDX SBOM SHA-256 is `8e94c654d3819d20635c1fc4185eef036966c0cfc61cc2ceb26c34aa52a35cf0`. The package is unsigned and was not installed. No live firewall data was obtained under the available local permissions. No host firewall, route, interface, service or namespace was changed.
 
 ## Earlier increment: 0.3.10
 
