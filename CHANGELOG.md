@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.22: adds bounded typed nftables `ct` expression projection with getter/setter mode, BE32 key/register IDs, U8 direction, and key-dependent selector checks. Unknown, duplicate, malformed, unsupported, or incompatible values remain OPAQUE/PARTIAL. IPC v8 is unchanged.
 - Version 0.3.21: adds bounded typed nftables `queue` projection for constant ranges and register-selected queue numbers. Network byte order, flag mask, nonempty ranges, u16 range overflow, and mode-specific CPU fanout constraints are checked; unknown or malformed values remain OPAQUE/PARTIAL. IPC v8 is unchanged.
 - Version 0.3.20: adds bounded typed nftables `log` projection for LOG and NFLOG modes, including network-order numeric attributes and bounded prefix. Invalid mode combinations, unsupported flags, duplicates, malformed values and unknown fields remain OPAQUE/PARTIAL; IPC v8 is unchanged.
 - Version 0.3.19: adds bounded nftables `reject` expression projection. Reject type is validated as network-order BE32; ICMP code is retained as U8 without guessing family-specific semantics. Unknown, duplicate, malformed, missing, and unexpected attributes remain OPAQUE/PARTIAL. IPC v8 is unchanged.

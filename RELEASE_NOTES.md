@@ -1,4 +1,12 @@
-# LSG 0.3.21 — local release-program increment
+# LSG 0.3.22 — local release-program increment
+
+## Included in 0.3.22
+
+Adds bounded typed projection for nftables `ct` expressions. The projection validates getter versus setter registers, BE32 key/register identifiers, U8 direction, supported key IDs, and key-dependent direction requirements. Unknown, duplicate, malformed, or incompatible attributes remain OPAQUE/PARTIAL. IPC v8, the shared read-only transport, and the API schema are unchanged.
+
+Full `scripts/ci.sh` passed with 167 Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit, and DEB validation. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; successful live reads are not verified, so FR-02 and the release remain PARTIAL. Desktop/mobile synthetic screenshots are `docs/evidence/nftables-ct-expression-synthetic-{1440x900,390x844}.png`.
+
+## Earlier increment: 0.3.21
 
 ## Included in 0.3.21
 
