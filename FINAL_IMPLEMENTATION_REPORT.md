@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.20
+**Latest implementation version:** 0.3.21
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), 0.3.17 (connlimit), 0.3.18 (ct_helper), 0.3.19 (reject expression), and 0.3.20 (LOG/NFLOG expression). Version 0.3.20 full `scripts/ci.sh` passed: 163 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency audit and DEB/SBOM validation. Ten nftables and ten conntrack runtime cycles returned `PermissionDenied`; live firewall/conntrack data remains unverified. The audit retains one unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). A clean-source Ubuntu 24.04 amd64 package was validated from `a0e62e0431bf3dd188a0720c7d30731abad73d84` (`source_tree_dirty=false`): DEB SHA-256 `52eabef89b7a7505342566c632def9996041c496f2c04d15377a7b75032135ce`, SPDX SBOM SHA-256 `6e3dec137245c1aad8e4e3b7215c3071a256373daf53bb0dd0f9406ade769d31`; all `SHA256SUMS` entries verified. FR-02 and the overall release stay PARTIAL. See [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), 0.3.17 (connlimit), 0.3.18 (ct_helper), 0.3.19 (reject), 0.3.20 (LOG/NFLOG), and 0.3.21 (queue expression). Version 0.3.21 full `scripts/ci.sh` passed: 165 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency audit and DEB/SBOM validation. Ten nftables and ten conntrack runtime cycles returned `PermissionDenied`; live firewall/conntrack data remains unverified. The audit retains one unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). Clean-source package hashes are recorded in [queue report](FR02_QUEUE_IMPLEMENTATION.md) after package validation. FR-02 and the overall release stay PARTIAL. See [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 

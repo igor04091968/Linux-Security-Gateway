@@ -93,13 +93,13 @@ cargo +1.95.0 test --locked --workspace --exclude lsg-web
 cargo +1.95.0 tree --locked -d
 ```
 
-Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03/04 и FR-02, включая set/map, flowtable, chain, counter, quota, limit, connlimit, ct_helper objects, reject и log expressions на desktop/mobile. Runtime-снимки не содержат реальную сетевую топологию. Последние отчёты по nftables projection: [log expression](FR02_LOG_IMPLEMENTATION.md), [reject expression](FR02_REJECT_IMPLEMENTATION.md), [connlimit increment](FR02_CONNLIMIT_IMPLEMENTATION.md) и [ct_helper increment](FR02_CT_HELPER_IMPLEMENTATION.md). Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
+Скриншоты находятся в `docs/evidence/`: принятые TASK-001/002/003.1, synthetic demo TASK-003.2, FR-03/04 и FR-02, включая set/map, flowtable, chain, counter, quota, limit, connlimit, ct_helper objects, reject, log и queue expressions на desktop/mobile. Runtime-снимки не содержат реальную сетевую топологию. Последние отчёты по nftables projection: [queue expression](FR02_QUEUE_IMPLEMENTATION.md), [log expression](FR02_LOG_IMPLEMENTATION.md), [reject expression](FR02_REJECT_IMPLEMENTATION.md), [connlimit increment](FR02_CONNLIMIT_IMPLEMENTATION.md) и [ct_helper increment](FR02_CT_HELPER_IMPLEMENTATION.md). Отчёты TASK-001, TASK-002 и TASK-003.2 находятся в `TASK-001_IMPLEMENTATION_REPORT.md`, `TASK-002_IMPLEMENTATION_REPORT.md` и [TASK-003.2_IMPLEMENTATION_REPORT.md](TASK-003.2_IMPLEMENTATION_REPORT.md).
 
 Для отдельной проверки локального read-only источника после CI используйте `scripts/test-local-discovery.sh`. Скрипт создаёт временную SQLite-базу, запускает два непривилегированных процесса на loopback/UDS и выполняет 10 последовательных `RTM_GETLINK`/`RTM_GETADDR` циклов текущего namespace. Он сверяет ifindex с `/sys/class/net`, проверяет completion/raw framing и совпадение domain/IPC/API-счётчиков. Stdout содержит только обезличенные количества: IP, MAC, имена и topology не печатаются. `PASS` возможен только при десяти полных согласованных снимках. Запускать только в локальной среде разработки, не на рабочем прокси.
 
 Routing/Policy/Neighbour discovery работает по тому же локальному пути. Для десяти циклов read-only сверки Routes, RPDB, ARP/NDP и nexthops после полного CI используйте `scripts/test-local-routing.sh`. Harness отказывает под root или при `CAP_NET_ADMIN`, запускает агент/API на loopback/UDS, использует существующий `ip -j` только как независимый локальный oracle и выводит агрегированные количества без адресов, MAC, имён и топологии. Временные данные и процессы удаляются при выходе. Не запускать на production/proxy.
 
-Browser CI 0.3.20 выполнил по 10 последовательных read-only запросов nftables и conntrack и вывел только статусы, количества записей и длительности. nftables отвечает `PermissionDenied`, независимый oracle также denied; conntrack отвечает `PermissionDenied`, его независимый oracle недоступен. Циклы проверяют обработку отказа, а не live decoding. См. [FR-02 log report](FR02_LOG_IMPLEMENTATION.md) и [FR-03 runtime report](FR03_CONNTRACK_RUNTIME_REPORT.md).
+Browser CI 0.3.21 выполнил по 10 последовательных read-only запросов nftables и conntrack и вывел только статусы, количества записей и длительности. nftables отвечает `PermissionDenied`, независимый oracle также denied; conntrack отвечает `PermissionDenied`, его независимый oracle недоступен. Циклы проверяют обработку отказа, а не live decoding. См. [FR-02 queue report](FR02_QUEUE_IMPLEMENTATION.md) и [FR-03 runtime report](FR03_CONNTRACK_RUNTIME_REPORT.md).
 
 ## Защита доступа
 
@@ -172,6 +172,7 @@ FR-05 содержит ограниченную typed candidate schema и лок
 - [FR-02 connlimit object increment](FR02_CONNLIMIT_IMPLEMENTATION.md)
 - [FR-02 conntrack helper object increment](FR02_CT_HELPER_IMPLEMENTATION.md)
 - [FR-02 log expression increment](FR02_LOG_IMPLEMENTATION.md)
+- [FR-02 queue expression increment](FR02_QUEUE_IMPLEMENTATION.md)
 - [FR-02 log expression increment](FR02_LOG_IMPLEMENTATION.md)
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
 - [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)

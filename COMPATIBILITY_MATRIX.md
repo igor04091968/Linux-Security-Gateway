@@ -2,13 +2,13 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.20 clean-source DEB/SBOM from `a0e62e0431bf3dd188a0720c7d30731abad73d84`, manifest `source_tree_dirty=false`, `SHA256SUMS` verified; `systemd-analyze verify` in a temporary root|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|0.3.21 full CI package validation; clean-source DEB/SBOM pinning pending docs commit|BUILD/PACKAGING PASS; clean-source manifest/hash and service lifecycle NOT TESTED for 0.3.21|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
-|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.20 full CI PASS; reject/log captures are in `docs/evidence/`|
+|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.21 full CI PASS; reject/log/queue captures are in `docs/evidence/`|
 |TASK-003.2 local kernel runtime|Previously accepted ten-cycle unprivileged read-only route discovery and independent oracle, documented in task report and Memora #9731|PASS for that bounded historical gate only|
-|Current-kernel nftables runtime|0.3.20 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`, with zero readable rules; native nftables oracle also returned `PermissionDenied`. Only anonymized status/count/timing data was retained.|READ PATH VERIFIED TO ERROR HANDLING; live data and successful oracle comparison NOT TESTED|
-|Current-kernel conntrack runtime|0.3.20 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`, with zero records. The independent conntrack oracle is unavailable.|READ PATH VERIFIED TO ERROR HANDLING; live tuple decoding and oracle comparison NOT TESTED|
+|Current-kernel nftables runtime|0.3.21 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`, with zero readable rules; native nftables oracle also returned `PermissionDenied`. Only anonymized status/count/timing data was retained.|READ PATH VERIFIED TO ERROR HANDLING; live data and successful oracle comparison NOT TESTED|
+|Current-kernel conntrack runtime|0.3.21 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`, with zero records. The independent conntrack oracle is unavailable.|READ PATH VERIFIED TO ERROR HANDLING; live tuple decoding and oracle comparison NOT TESTED|
 |Other kernel versions, distributions, architectures|No compatibility runs|NOT TESTED|
 |DEB install, upgrade, downgrade, remove, rollback|Not executed|NOT TESTED|
 |Production deployment or privileged acceptance|Not executed|NOT TESTED; separate owner gate|

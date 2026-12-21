@@ -1,4 +1,12 @@
-# LSG 0.3.20 — local release-program increment
+# LSG 0.3.21 — local release-program increment
+
+## Included in 0.3.21
+
+Adds bounded typed nftables `queue` expression projection for fixed queue ranges and register-selected queue numbers. The kernel's BE16 and BE32 encodings, queue range checks, supported flags and register-mode restrictions are validated. Invalid, conflicting, unknown or duplicate attributes remain OPAQUE/PARTIAL. No queue action is applied by LSG; IPC v8 remains unchanged.
+
+Full CI passed with 165 Rust tests, strict Clippy, release/WASM builds, browser/HTTPS checks, audit and package validation. Current-kernel Netfilter discovery remains `PermissionDenied`, so FR-02 stays PARTIAL.
+
+## Earlier increment: 0.3.20
 
 ## Included in 0.3.20
 
