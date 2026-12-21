@@ -28,6 +28,6 @@ Targeted `lsg-agent` suite: 64 unit tests и 1 UDS protocol test прошли. �
 
 Browser screenshots на синтетических данных находятся в `docs/evidence/nftables-ct-helper-synthetic-1440x900.png` и `docs/evidence/nftables-ct-helper-synthetic-390x844.png`. В mobile capture содержимое широкой таблицы доступно через горизонтальную прокрутку.
 
-Полный CI собрал и проверил локальный DEB для Ubuntu 24.04 amd64. Clean-source package rebuild, итоговые package/SBOM hashes и manifest с `source_tree_dirty=false` фиксируются после отдельного documentation commit.
+После documentation commit `ee273ea89b6ed99ca72354a17565089cbed4b00a` выполнен clean-source package rebuild для Ubuntu 24.04 amd64. Manifest подтверждает `source_tree_dirty=false`. DEB SHA-256: `c25ade4f4c2218074326d6860a9bb758d8f36dd9c5e31313b71497e6b0b31007`; SPDX SBOM SHA-256: `d29d9c2ae75d8625631bfc697f347caf71221529490678ad77b474553af68a35`. `sha256sum -c SHA256SUMS`, `dpkg-deb --info` и packaging/systemd validation прошли.
 
 Сетевые настройки, firewall, маршруты, интерфейсы и службы не менялись; пакет не устанавливался.
