@@ -700,7 +700,7 @@ try {
       source: 'synthetic_browser_fixture',
       state: 'partial',
       raw_capture_complete: true,
-      record_count: 5,
+      record_count: 7,
       offset: 0,
       limit: 50,
       statuses: [
@@ -708,7 +708,7 @@ try {
         { subsystem: 'set_elements', state: 'partial', record_count: 1, error_code: 'opaque_set_element_values' },
         { subsystem: 'flowtables', state: 'complete', record_count: 1, error_code: null },
         { subsystem: 'chains', state: 'complete', record_count: 1, error_code: null },
-        { subsystem: 'stateful_objects_and_counters', state: 'complete', record_count: 1, error_code: null },
+        { subsystem: 'stateful_objects_and_counters', state: 'complete', record_count: 3, error_code: null },
       ],
       records: [{
         source_order: 0,
@@ -847,6 +847,55 @@ try {
         set_elements: [],
         attribute_kinds: [1, 2, 32772, 5, 6, 3],
         opaque: false,
+      }, {
+        source_order: 5,
+        kind: 'stateful_object',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'quota_limit',
+        handle: '25',
+        expressions: [],
+        expression_details: [],
+        attributes: [
+          { kind: 1, field: 'table', value: 'synthetic_table', recognized: true },
+          { kind: 2, field: 'name', value: 'quota_limit', recognized: true },
+          { kind: 4, field: 'quota_data', value: 'present', recognized: true },
+          { kind: 1, field: 'quota_bytes', value: '72623859790382856', recognized: true },
+          { kind: 2, field: 'quota_flags', value: '0x00000001', recognized: true },
+          { kind: 2, field: 'quota_inverted', value: 'true', recognized: true },
+          { kind: 2, field: 'quota_depleted', value: 'false', recognized: true },
+          { kind: 4, field: 'quota_consumed_bytes', value: '4294967297', recognized: true },
+          { kind: 3, field: 'object_type', value: 'quota', recognized: true },
+        ],
+        set_elements: [],
+        attribute_kinds: [1, 2, 32772, 5, 6, 3],
+        opaque: false,
+      }, {
+        source_order: 6,
+        kind: 'stateful_object',
+        family: 'inet',
+        table: 'synthetic_table',
+        chain: null,
+        name: 'packet_limit',
+        handle: '26',
+        expressions: [],
+        expression_details: [],
+        attributes: [
+          { kind: 1, field: 'table', value: 'synthetic_table', recognized: true },
+          { kind: 2, field: 'name', value: 'packet_limit', recognized: true },
+          { kind: 4, field: 'limit_data', value: 'present', recognized: true },
+          { kind: 1, field: 'limit_rate', value: '72623859790382856', recognized: true },
+          { kind: 2, field: 'limit_unit', value: '60', recognized: true },
+          { kind: 3, field: 'limit_burst', value: '16909060', recognized: true },
+          { kind: 4, field: 'limit_type', value: 'bytes', recognized: true },
+          { kind: 5, field: 'limit_flags', value: '0x00000001', recognized: true },
+          { kind: 5, field: 'limit_inverted', value: 'true', recognized: true },
+          { kind: 3, field: 'object_type', value: 'limit', recognized: true },
+        ],
+        set_elements: [],
+        attribute_kinds: [1, 2, 32772, 5, 6, 3],
+        opaque: false,
       }],
     }),
   }));
@@ -861,6 +910,10 @@ try {
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
   await page.getByText('object_bytes=72623859790382856', { exact: false }).waitFor();
+  await page.getByText('quota_bytes=72623859790382856', { exact: false }).waitFor();
+  await page.getByText('quota_inverted=true', { exact: false }).waitFor();
+  await page.getByText('limit_type=bytes', { exact: false }).waitFor();
+  await page.getByText('limit_rate=72623859790382856', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
@@ -871,6 +924,8 @@ try {
   await take(page, 'nftables-chain-synthetic-1440x900.png');
   await page.locator('.routing-table tbody tr').nth(4).scrollIntoViewIfNeeded();
   await take(page, 'nftables-counter-object-synthetic-1440x900.png');
+  await page.locator('.routing-table tbody tr').nth(5).scrollIntoViewIfNeeded();
+  await take(page, 'nftables-stateful-objects-synthetic-1440x900.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
   const mobileTable = page.locator('.table-wrap');
@@ -904,6 +959,11 @@ try {
   await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await page.waitForTimeout(100);
   await take(page, 'nftables-counter-object-synthetic-390x844.png');
+  const mobileStatefulRow = page.locator('.routing-table tbody tr').nth(6);
+  await mobileStatefulRow.scrollIntoViewIfNeeded();
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await page.waitForTimeout(100);
+  await take(page, 'nftables-stateful-objects-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
 

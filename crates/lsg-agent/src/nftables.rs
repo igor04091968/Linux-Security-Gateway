@@ -1456,7 +1456,7 @@ fn project_stateful_object(record: &mut FirewallRecord, attributes: &[DefaultNla
     });
 
     let mut seen = Vec::new();
-    let mut has_counter_data = false;
+    let mut has_object_data = false;
     for attribute in attributes {
         let raw_kind = attribute.kind();
         let kind = raw_kind & NLA_TYPE_MASK;
@@ -1531,31 +1531,80 @@ fn project_stateful_object(record: &mut FirewallRecord, attributes: &[DefaultNla
                 None => push_object_attribute(record, raw_kind, "object_type_code", None, false),
             },
             DATA => {
-                has_counter_data = true;
+                has_object_data = true;
                 if raw_kind & NLA_F_NESTED == 0 {
                     record.opaque = true;
                     push_object_attribute(record, raw_kind, "object_data", None, false);
-                } else if object_type == Some(1) {
-                    push_object_attribute(
-                        record,
-                        raw_kind,
-                        "counter_data",
-                        Some("present".into()),
-                        true,
-                    );
-                    if project_stateful_counter_data(record, raw_kind, &bytes).is_err() {
-                        record.opaque = true;
-                        push_object_attribute(
-                            record,
-                            raw_kind,
-                            "counter_data_decode_error",
-                            None,
-                            false,
-                        );
-                    }
                 } else {
-                    record.opaque = true;
-                    push_object_attribute(record, raw_kind, "unsupported_object_data", None, false);
+                    match object_type {
+                        Some(1) => {
+                            push_object_attribute(
+                                record,
+                                raw_kind,
+                                "counter_data",
+                                Some("present".into()),
+                                true,
+                            );
+                            if project_stateful_counter_data(record, raw_kind, &bytes).is_err() {
+                                record.opaque = true;
+                                push_object_attribute(
+                                    record,
+                                    raw_kind,
+                                    "counter_data_decode_error",
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                        Some(2) => {
+                            push_object_attribute(
+                                record,
+                                raw_kind,
+                                "quota_data",
+                                Some("present".into()),
+                                true,
+                            );
+                            if project_stateful_quota_data(record, &bytes).is_err() {
+                                record.opaque = true;
+                                push_object_attribute(
+                                    record,
+                                    raw_kind,
+                                    "quota_data_decode_error",
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                        Some(4) => {
+                            push_object_attribute(
+                                record,
+                                raw_kind,
+                                "limit_data",
+                                Some("present".into()),
+                                true,
+                            );
+                            if project_stateful_limit_data(record, &bytes).is_err() {
+                                record.opaque = true;
+                                push_object_attribute(
+                                    record,
+                                    raw_kind,
+                                    "limit_data_decode_error",
+                                    None,
+                                    false,
+                                );
+                            }
+                        }
+                        _ => {
+                            record.opaque = true;
+                            push_object_attribute(
+                                record,
+                                raw_kind,
+                                "unsupported_object_data",
+                                None,
+                                false,
+                            );
+                        }
+                    }
                 }
             }
             USE => match decode_nla_u32(&bytes) {
@@ -1592,7 +1641,7 @@ fn project_stateful_object(record: &mut FirewallRecord, attributes: &[DefaultNla
         }
     }
 
-    if record.table.is_none() || record.name.is_none() || object_type.is_none() || !has_counter_data
+    if record.table.is_none() || record.name.is_none() || object_type.is_none() || !has_object_data
     {
         record.opaque = true;
     }
@@ -1612,8 +1661,285 @@ fn stateful_object_type(value: u32) -> (Option<String>, bool) {
         10 => Some("synproxy"),
         _ => None,
     };
-    let supported = value == 1;
+    let supported = matches!(value, 1 | 2 | 4);
     (known.map(str::to_owned), supported)
+}
+
+fn project_stateful_quota_data(record: &mut FirewallRecord, payload: &[u8]) -> Result<(), ()> {
+    const BYTES: u16 = 1;
+    const FLAGS: u16 = 2;
+    const PAD: u16 = 3;
+    const CONSUMED: u16 = 4;
+
+    let mut seen = Vec::new();
+    let mut bytes_seen = false;
+    let mut flags_seen = false;
+    let mut consumed_seen = false;
+    let mut count = 0_usize;
+    parse_nested_nlas(payload, |raw_kind, value| {
+        count += 1;
+        if count > MAX_STATEFUL_OBJECT_ATTRIBUTES {
+            record.opaque = true;
+            return;
+        }
+        let kind = raw_kind & NLA_TYPE_MASK;
+        if seen.contains(&kind) {
+            record.opaque = true;
+        }
+        seen.push(kind);
+        if raw_kind & NLA_F_NESTED != 0 {
+            record.opaque = true;
+        }
+        match kind {
+            BYTES | CONSUMED => {
+                let (field, was_seen) = if kind == BYTES {
+                    ("quota_bytes", &mut bytes_seen)
+                } else {
+                    ("quota_consumed_bytes", &mut consumed_seen)
+                };
+                if *was_seen || value.len() != 8 {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, field, None, false);
+                    return;
+                }
+                *was_seen = true;
+                match <[u8; 8]>::try_from(value) {
+                    Ok(raw) => push_object_attribute(
+                        record,
+                        raw_kind,
+                        field,
+                        Some(u64::from_be_bytes(raw).to_string()),
+                        true,
+                    ),
+                    Err(_) => {
+                        record.opaque = true;
+                        push_object_attribute(record, raw_kind, field, None, false);
+                    }
+                }
+            }
+            FLAGS => {
+                if flags_seen || value.len() != 4 {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "quota_flags", None, false);
+                    return;
+                }
+                flags_seen = true;
+                let Ok(raw) = <[u8; 4]>::try_from(value) else {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "quota_flags", None, false);
+                    return;
+                };
+                let flags = u32::from_be_bytes(raw);
+                let supported = flags & !0x3 == 0;
+                record.opaque |= !supported;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "quota_flags",
+                    Some(format!("0x{flags:08x}")),
+                    supported,
+                );
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "quota_inverted",
+                    Some((flags & 0x1 != 0).to_string()),
+                    supported,
+                );
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "quota_depleted",
+                    Some((flags & 0x2 != 0).to_string()),
+                    supported,
+                );
+            }
+            PAD => {
+                let valid =
+                    raw_kind & NLA_F_NET_BYTEORDER == 0 && value.iter().all(|byte| *byte == 0);
+                push_object_attribute(record, raw_kind, "quota_padding", None, valid);
+                record.opaque |= !valid;
+            }
+            _ => {
+                record.opaque = true;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "unknown_quota_object_attribute",
+                    None,
+                    false,
+                );
+            }
+        }
+    })?;
+    if count > MAX_STATEFUL_OBJECT_ATTRIBUTES || !bytes_seen || !flags_seen || !consumed_seen {
+        record.opaque = true;
+        push_object_attribute(record, 0, "quota_fields_incomplete", None, false);
+    }
+    Ok(())
+}
+
+fn project_stateful_limit_data(record: &mut FirewallRecord, payload: &[u8]) -> Result<(), ()> {
+    const RATE: u16 = 1;
+    const UNIT: u16 = 2;
+    const BURST: u16 = 3;
+    const TYPE: u16 = 4;
+    const FLAGS: u16 = 5;
+    const PAD: u16 = 6;
+
+    let mut seen = Vec::new();
+    let mut fields = [false; 5];
+    let mut count = 0_usize;
+    parse_nested_nlas(payload, |raw_kind, value| {
+        count += 1;
+        if count > MAX_STATEFUL_OBJECT_ATTRIBUTES {
+            record.opaque = true;
+            return;
+        }
+        let kind = raw_kind & NLA_TYPE_MASK;
+        if seen.contains(&kind) {
+            record.opaque = true;
+        }
+        seen.push(kind);
+        if raw_kind & NLA_F_NESTED != 0 {
+            record.opaque = true;
+        }
+        let index = match kind {
+            RATE => Some(0),
+            UNIT => Some(1),
+            BURST => Some(2),
+            TYPE => Some(3),
+            FLAGS => Some(4),
+            _ => None,
+        };
+        if let Some(index) = index {
+            if fields[index] {
+                record.opaque = true;
+            }
+            fields[index] = true;
+        }
+        match kind {
+            RATE | UNIT => {
+                let field = if kind == RATE {
+                    "limit_rate"
+                } else {
+                    "limit_unit"
+                };
+                if value.len() != 8 {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, field, None, false);
+                    return;
+                }
+                match <[u8; 8]>::try_from(value) {
+                    Ok(raw) => {
+                        let value = u64::from_be_bytes(raw);
+                        if value == 0 {
+                            record.opaque = true;
+                        }
+                        push_object_attribute(
+                            record,
+                            raw_kind,
+                            field,
+                            Some(value.to_string()),
+                            value != 0,
+                        );
+                    }
+                    Err(_) => {
+                        record.opaque = true;
+                        push_object_attribute(record, raw_kind, field, None, false);
+                    }
+                }
+            }
+            BURST => match decode_nla_u32(value) {
+                Some(value) => push_object_attribute(
+                    record,
+                    raw_kind,
+                    "limit_burst",
+                    Some(value.to_string()),
+                    true,
+                ),
+                None => {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "limit_burst", None, false);
+                }
+            },
+            TYPE => match decode_nla_u32(value) {
+                Some(0) => push_object_attribute(
+                    record,
+                    raw_kind,
+                    "limit_type",
+                    Some("packets".into()),
+                    true,
+                ),
+                Some(1) => push_object_attribute(
+                    record,
+                    raw_kind,
+                    "limit_type",
+                    Some("bytes".into()),
+                    true,
+                ),
+                Some(value) => {
+                    record.opaque = true;
+                    push_object_attribute(
+                        record,
+                        raw_kind,
+                        "limit_type",
+                        Some(format!("unknown_{value}")),
+                        false,
+                    );
+                }
+                None => {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "limit_type", None, false);
+                }
+            },
+            FLAGS => match decode_nla_u32(value) {
+                Some(flags) => {
+                    let supported = flags & !0x1 == 0;
+                    record.opaque |= !supported;
+                    push_object_attribute(
+                        record,
+                        raw_kind,
+                        "limit_flags",
+                        Some(format!("0x{flags:08x}")),
+                        supported,
+                    );
+                    push_object_attribute(
+                        record,
+                        raw_kind,
+                        "limit_inverted",
+                        Some((flags & 0x1 != 0).to_string()),
+                        supported,
+                    );
+                }
+                None => {
+                    record.opaque = true;
+                    push_object_attribute(record, raw_kind, "limit_flags", None, false);
+                }
+            },
+            PAD => {
+                let valid =
+                    raw_kind & NLA_F_NET_BYTEORDER == 0 && value.iter().all(|byte| *byte == 0);
+                record.opaque |= !valid;
+                push_object_attribute(record, raw_kind, "limit_padding", None, valid);
+            }
+            _ => {
+                record.opaque = true;
+                push_object_attribute(
+                    record,
+                    raw_kind,
+                    "unknown_limit_object_attribute",
+                    None,
+                    false,
+                );
+            }
+        }
+    })?;
+    if count > MAX_STATEFUL_OBJECT_ATTRIBUTES || fields.iter().any(|seen| !seen) {
+        record.opaque = true;
+        push_object_attribute(record, 0, "limit_fields_incomplete", None, false);
+    }
+    Ok(())
 }
 
 fn project_stateful_counter_data(
@@ -2142,6 +2468,37 @@ mod tests {
         ]
     }
 
+    fn stateful_object_fixture(object_type: u32, data: Vec<u8>, name: &[u8]) -> Vec<DefaultNla> {
+        vec![
+            DefaultNla::new(1, b"filter\0".to_vec()),
+            DefaultNla::new(2, [name, b"\0"].concat()),
+            DefaultNla::new(4 | NLA_F_NESTED, data),
+            DefaultNla::new(5, 7_u32.to_be_bytes().to_vec()),
+            DefaultNla::new(6, 0x1112_1314_1516_1718_u64.to_be_bytes().to_vec()),
+            DefaultNla::new(3, object_type.to_be_bytes().to_vec()),
+        ]
+    }
+
+    fn stateful_quota_fixture() -> Vec<DefaultNla> {
+        let mut data = Vec::new();
+        data.extend(encoded_nla(1, &0x0102_0304_0506_0708_u64.to_be_bytes()));
+        data.extend(encoded_nla(2, &1_u32.to_be_bytes()));
+        data.extend(encoded_nla(3, &[]));
+        data.extend(encoded_nla(4, &4_294_967_297_u64.to_be_bytes()));
+        stateful_object_fixture(2, data, b"quota_limit")
+    }
+
+    fn stateful_limit_fixture() -> Vec<DefaultNla> {
+        let mut data = Vec::new();
+        data.extend(encoded_nla(1, &0x0102_0304_0506_0708_u64.to_be_bytes()));
+        data.extend(encoded_nla(2, &60_u64.to_be_bytes()));
+        data.extend(encoded_nla(3, &0x0102_0304_u32.to_be_bytes()));
+        data.extend(encoded_nla(4, &1_u32.to_be_bytes()));
+        data.extend(encoded_nla(5, &1_u32.to_be_bytes()));
+        data.extend(encoded_nla(6, &[]));
+        stateful_object_fixture(4, data, b"packet_limit")
+    }
+
     #[test]
     fn stateful_counter_object_keeps_big_endian_wide_values_and_order() {
         let decoded = decoded_nft(NfTablesMessage::NewObject(stateful_counter_fixture()));
@@ -2226,10 +2583,10 @@ mod tests {
         }));
 
         let mut unsupported = stateful_counter_fixture();
-        unsupported[5] = DefaultNla::new(3, 2_u32.to_be_bytes().to_vec());
+        unsupported[5] = DefaultNla::new(3, 3_u32.to_be_bytes().to_vec());
         let decoded = decoded_nft(NfTablesMessage::NewObject(unsupported));
         let (record, _) = project_message(&decoded, 5).unwrap();
-        assert!(record.opaque, "known non-counter object types stay opaque");
+        assert!(record.opaque, "unsupported known object types stay opaque");
         assert!(
             !record
                 .attributes
@@ -2237,7 +2594,117 @@ mod tests {
                 .any(|attribute| attribute.field == "object_bytes")
         );
         assert!(record.attributes.iter().any(|attribute| {
-            attribute.field == "object_type" && attribute.value.as_deref() == Some("quota")
+            attribute.field == "object_type" && attribute.value.as_deref() == Some("ct_helper")
+        }));
+    }
+
+    #[test]
+    fn stateful_quota_and_limit_objects_keep_wide_network_order_values() {
+        let quota = decoded_nft(NfTablesMessage::NewObject(stateful_quota_fixture()));
+        let (quota_record, _) = project_message(&quota, 1).unwrap();
+        assert_eq!(quota_record.name.as_deref(), Some("quota_limit"));
+        for (field, expected) in [
+            ("object_type", "quota"),
+            ("quota_bytes", "72623859790382856"),
+            ("quota_consumed_bytes", "4294967297"),
+            ("quota_flags", "0x00000001"),
+            ("quota_inverted", "true"),
+            ("quota_depleted", "false"),
+        ] {
+            assert!(
+                quota_record.attributes.iter().any(|attribute| {
+                    attribute.field == field && attribute.value.as_deref() == Some(expected)
+                }),
+                "missing {field}={expected}: {quota_record:?}"
+            );
+        }
+        assert!(!quota_record.opaque, "{quota_record:?}");
+
+        let limit = decoded_nft(NfTablesMessage::NewObject(stateful_limit_fixture()));
+        let (limit_record, _) = project_message(&limit, 2).unwrap();
+        assert_eq!(limit_record.name.as_deref(), Some("packet_limit"));
+        for (field, expected) in [
+            ("object_type", "limit"),
+            ("limit_rate", "72623859790382856"),
+            ("limit_unit", "60"),
+            ("limit_burst", "16909060"),
+            ("limit_type", "bytes"),
+            ("limit_flags", "0x00000001"),
+            ("limit_inverted", "true"),
+        ] {
+            assert!(
+                limit_record.attributes.iter().any(|attribute| {
+                    attribute.field == field && attribute.value.as_deref() == Some(expected)
+                }),
+                "missing {field}={expected}: {limit_record:?}"
+            );
+        }
+        assert!(!limit_record.opaque, "{limit_record:?}");
+
+        let mut statuses = Vec::new();
+        let mut records = Vec::new();
+        let mut sets = Vec::new();
+        let mut element_budget = MAX_SET_ELEMENTS_PER_SNAPSHOT;
+        collect_dump(
+            &mut statuses,
+            &mut records,
+            &mut sets,
+            &mut element_budget,
+            "stateful_objects_and_counters",
+            Ok(vec![quota, limit]),
+        );
+        assert_eq!(statuses[0].state, FirewallDataState::Complete);
+        assert_eq!(statuses[0].record_count, 2);
+    }
+
+    #[test]
+    fn stateful_quota_and_limit_unknown_duplicate_and_malformed_values_stay_partial() {
+        let mut unknown_quota_data = nla_payload(&stateful_quota_fixture()[2]);
+        unknown_quota_data.extend(encoded_nla(99, &[1, 2, 3]));
+        let unknown_quota = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            2,
+            unknown_quota_data,
+            b"unknown_quota",
+        )));
+        let (record, _) = project_message(&unknown_quota, 1).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "unknown_quota_object_attribute" && !attribute.recognized
+        }));
+
+        let mut duplicate_limit_data = nla_payload(&stateful_limit_fixture()[2]);
+        duplicate_limit_data.extend(encoded_nla(1, &2_u64.to_be_bytes()));
+        let duplicate_limit = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            4,
+            duplicate_limit_data,
+            b"duplicate_limit",
+        )));
+        let (record, _) = project_message(&duplicate_limit, 2).unwrap();
+        assert!(record.opaque, "duplicate limit rate remains partial");
+
+        let malformed_quota_data = vec![3, 0, 1, 0];
+        let malformed_quota = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            2,
+            malformed_quota_data,
+            b"malformed_quota",
+        )));
+        let (record, _) = project_message(&malformed_quota, 3).unwrap();
+        assert!(record.opaque);
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "quota_data_decode_error" && !attribute.recognized
+        }));
+
+        let mut unknown_limit_data = nla_payload(&stateful_limit_fixture()[2]);
+        unknown_limit_data.extend(encoded_nla(4, &99_u32.to_be_bytes()));
+        let unknown_limit = decoded_nft(NfTablesMessage::NewObject(stateful_object_fixture(
+            4,
+            unknown_limit_data,
+            b"unknown_limit",
+        )));
+        let (record, _) = project_message(&unknown_limit, 4).unwrap();
+        assert!(record.opaque, "unknown limit type remains partial");
+        assert!(record.attributes.iter().any(|attribute| {
+            attribute.field == "limit_type" && attribute.value.as_deref() == Some("unknown_99")
         }));
     }
 
