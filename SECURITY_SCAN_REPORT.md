@@ -2,7 +2,7 @@
 
 Date: 2026-12-22  
 Repository: https://github.com/igor04091968/Linux-Security-Gateway  
-Default branch: `main`
+Default branch: `main`; scanned commit: `d162020fac74c9ddfff8532a271bf8fb5c33b066`.
 
 This report tracks the public repository and its scanner findings. It is not a security certification or Release Candidate approval.
 
@@ -20,10 +20,10 @@ At published commit `0180c760d0db733e627850bb5ad97025e1fb2b56`, GitHub reported:
 
 | Scanner | Finding | Triage |
 |---|---|---|
-| Dependabot | `rpassword 7.4.0`, GHSA-2p6r-x3vv-xqm2, low severity | Updated the pinned crate to 7.5.0; waiting for Dependabot to rescan the pushed lockfile. |
-| CodeQL | 38 `rust/hard-coded-cryptographic-value` alerts | Source review found test-only fixture passwords/nonces and zero-initialized receive buffers that are overwritten before use. The fixed production dummy password used only for login timing equalization was replaced with a per-process OS-random value. Findings remain open until a fresh CodeQL run updates them; alerts are not dismissed by this report. |
-| CodeQL | One `actions/missing-workflow-permissions` alert | Added workflow-level `contents: read`. A fresh CodeQL result is pending. |
-| Secret Scanning | Zero alerts in the pre-remediation scan | Must be rechecked on the new public commit. |
+| Dependabot | `rpassword 7.4.0`, GHSA-2p6r-x3vv-xqm2, low severity | **Fixed.** Dependabot alert #1 is now `fixed`; the lockfile pins 7.5.0. |
+| CodeQL | 38 `rust/hard-coded-cryptographic-value` alerts before remediation | One alert is now `fixed` after replacing the production dummy password used only for login timing equalization with a per-process OS-random value. 37 findings remain open. Source review found test-only fixture passwords/nonces and zero-initialized receive buffers that are overwritten before use. Findings remain visible and were not dismissed. |
+| CodeQL | One `actions/missing-workflow-permissions` alert | **Fixed.** The workflow now declares the minimal `contents: read` permission. |
+| Secret Scanning | 0 alerts | **Confirmed** after remediation on the public default branch. |
 
 The 38 CodeQL locations were reviewed directly. The `lsg-api` and `lsg-security` password examples are under test configuration; `server/src/channel.rs` uses zeroed buffers only as destinations for bytes read from the authenticated socket, and its fixed nonce occurs in a test that separately verifies random production nonces. This classification covers the reported locations only. It does not replace a full independent security review.
 
@@ -34,10 +34,10 @@ The 38 CodeQL locations were reviewed directly. The `lsg-api` and `lsg-security`
 - `scripts/ci.sh` passed after the changes: 178 Rust tests, formatting, strict Clippy, release and WASM builds, dependency-boundary checks, package validation, Browser tests and HTTPS regression.
 - Runtime nftables and conntrack smoke requests remained read-only and returned `PermissionDenied`; this does not test successful live collection.
 - `cargo audit` no longer reports the `rpassword` advisory. It still reports the existing unmaintained transitive `paste 1.0.15` warning (`RUSTSEC-2024-0436`). This is a warning, not a known vulnerability report.
-- GitHub Actions at the old published commit failed because `ripgrep` was absent from the runner. The workflow now installs it. Hosted Actions and scanner results for the remediation commit are not verified yet.
+- The previous GitHub Actions run failed because `ripgrep` was absent from the runner. The workflow now installs it. Hosted `local-validation` passed on commit `d162020fac74c9ddfff8532a271bf8fb5c33b066` in 10m29s. The CodeQL run on the same commit completed successfully for Rust, Actions, JavaScript/TypeScript and Python.
 
 The package produced by this full CI run came from a dirty working tree and is not a release artifact. Build a clean-source package after the documentation commit before publishing package hashes.
 
 ## Current gate
 
-Status: **PARTIAL — remediation is committed locally; new GitHub scan results are pending publication and completion.** Do not claim zero alerts or a clean CodeQL run until the pushed commit has completed CodeQL, Dependabot and Secret Scanning.
+Status: **PARTIAL — public scanner remediation verified; 37 CodeQL findings remain open.** Dependabot's `rpassword` alert and the workflow permission finding are fixed; Secret Scanning reports zero alerts. Do not describe CodeQL as clean while the 37 test-oriented findings remain open.

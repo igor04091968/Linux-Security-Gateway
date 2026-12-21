@@ -32,7 +32,7 @@
 - No install/upgrade/remove or live systemd lifecycle was tested.
 - No production host, production proxy, or production network was contacted or modified.
 - No independent application security assessment, penetration test, WCAG audit, load/performance test, multi-kernel test, or full secret-canary test was run.
-- GitHub hosted Actions has not yet completed successfully on the remediation commits; earlier public run failures were caused by `ripgrep` missing from the runner image. CodeQL/Dependabot post-remediation results are pending.
+- GitHub hosted `local-validation` and the CodeQL analyses passed on commit `d162020fac74c9ddfff8532a271bf8fb5c33b066`. Dependabot marked the `rpassword` alert fixed, Secret Scanning reports zero alerts, and the CodeQL workflow-permissions alert is fixed. 37 CodeQL hard-coded-value alerts remain open and are reviewed as test fixtures/overwritten buffers; see [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md). This is not a clean CodeQL dashboard.
 - nftables semantic completeness and conntrack runtime access/oracle remain open; see the subsystem reports.
 
 ## Network change statement
