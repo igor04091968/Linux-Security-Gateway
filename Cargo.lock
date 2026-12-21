@@ -1478,7 +1478,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lsg-agent"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-api"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "axum",
  "axum-server",
@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-core"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "serde",
  "serde_json",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-ipc"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "lsg-core",
  "serde",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-netfilter"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "netlink-packet-core",
  "netlink-packet-netfilter",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-security"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "argon2",
  "base64",
@@ -1571,7 +1571,7 @@ dependencies = [
 
 [[package]]
 name = "lsg-web"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "gloo-net",
  "gloo-timers",
@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "lsgctl"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "libc",
  "lsg-core",
@@ -2136,13 +2136,13 @@ dependencies = [
 
 [[package]]
 name = "rpassword"
-version = "7.4.0"
+version = "7.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66d4c8b64f049c6721ec8ccec37ddfc3d641c4a7fca57e8f2a89de509c73df39"
+checksum = "f3bc4a3dd492cd6974dd3f32d6626ba9f36e5122e3df3b083474b104aebd139b"
 dependencies = [
  "libc",
  "rtoolbox",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3407,15 +3407,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]
