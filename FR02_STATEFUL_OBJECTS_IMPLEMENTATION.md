@@ -35,8 +35,10 @@ Baseline: `92b8fe5063857ebec41223112d1580389b509b53`
 
 Live smoke из браузерного CI выполнил десять последовательных read-only запросов. Во всех десяти API и агент вернули 0 записей и `PermissionDenied`; длительность составила 26–45 мс. Независимая nftables-сверка также получила `PermissionDenied`. Следовательно, эта среда не подтвердила live projection, а FR-02 и Release Program остаются PARTIAL.
 
+Из чистого commit `401f6f1f02ed934996376327b5cdc04a871b907c` повторно собран и проверен unsigned Ubuntu 24.04 amd64 пакет: `target/release-artifacts/0.3.16/lsg-standalone_0.3.16_amd64.deb`, SHA-256 `8456afd4701f225ccbe19137379604187fa8425122a4f999f567f8abfe076657`. SPDX 2.3 SBOM: `target/release-artifacts/0.3.16/sbom.spdx.json`, SHA-256 `9bce6f87d658f0dab127049243b15772e5bd181d58ab8ab82b29833d2b98b5fe`. Manifest содержит `source_tree_dirty=false`; `sha256sum -c SHA256SUMS` прошёл для пакета, SBOM и manifest.
+
 ## Ограничения
 
-Полная семантика stateful objects и NAT, control-flow/register dataflow правил, расширения за пределами текущих bounded projections, независимая live oracle и матрица разных версий ядра остаются незакрытыми. FR-03–FR-10 не закрыты этим срезом. Пакет должен быть пересобран из чистого документационного commit; данный отчёт не фиксирует hash артефакта, созданного CI из изменённого рабочего дерева.
+Полная семантика stateful objects и NAT, control-flow/register dataflow правил, расширения за пределами текущих bounded projections, независимая live oracle и матрица разных версий ядра остаются незакрытыми. FR-03–FR-10 не закрыты этим срезом. Артефакт unsigned и не устанавливался.
 
 Сетевые настройки, firewall, маршруты, интерфейсы, службы и production-системы не менялись. Пакет не устанавливался, push не выполнялся.
