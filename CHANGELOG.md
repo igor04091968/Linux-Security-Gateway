@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.20: adds bounded typed nftables `log` projection for LOG and NFLOG modes, including network-order numeric attributes and bounded prefix. Invalid mode combinations, unsupported flags, duplicates, malformed values and unknown fields remain OPAQUE/PARTIAL; IPC v8 is unchanged.
 - Version 0.3.19: adds bounded nftables `reject` expression projection. Reject type is validated as network-order BE32; ICMP code is retained as U8 without guessing family-specific semantics. Unknown, duplicate, malformed, missing, and unexpected attributes remain OPAQUE/PARTIAL. IPC v8 is unchanged.
 - Version 0.3.18: adds bounded standalone nftables `ct_helper` projection for the helper name and available L3/L4 protocols. Optional L3 stays absent when not sent; unknown, duplicate, malformed and unsupported fields remain OPAQUE/PARTIAL. IPC v8 is unchanged.
 - Version 0.3.17: adds bounded standalone nftables `connlimit` projection with the required network-order 32-bit limit and optional inversion flag. Missing flags stay absent; unknown flags/attributes, duplicates and malformed data remain OPAQUE/PARTIAL. IPC v8 is unchanged.

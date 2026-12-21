@@ -1,4 +1,12 @@
-# LSG 0.3.19 — local release-program increment
+# LSG 0.3.20 — local release-program increment
+
+## Included in 0.3.20
+
+Adds bounded typed nftables `log` expression projection for kernel LOG and NFLOG modes. Prefix text is bounded and validated; integer fields are decoded using the network byte order emitted by Linux v6.12. Unknown attributes, duplicate fields, unsupported flags, invalid strings, malformed widths, and mode conflicts remain OPAQUE/PARTIAL. IPC v8 and the read-only transport are unchanged.
+
+The offline suite, strict Clippy, release/WASM build, browser checks, HTTPS regression and DEB validation passed. Current-kernel nftables reads returned `PermissionDenied`; successful live log records are not verified, so FR-02 remains PARTIAL.
+
+## Earlier increment: 0.3.19
 
 ## Included in 0.3.19
 
