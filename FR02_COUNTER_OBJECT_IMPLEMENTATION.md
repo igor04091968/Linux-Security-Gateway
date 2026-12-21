@@ -29,12 +29,12 @@ Production commit: `6c3594c9b12303ff501d8fcef26b6d272a14fd22`.
 
 `cargo audit` не сообщил известных уязвимостей; сохранено одно разрешённое предупреждение о неподдерживаемом `paste 1.0.15` (`RUSTSEC-2024-0436`).
 
-Чистый пакет собран из commit `3dd3af425b8dcdd8c53aececb15df251f4320b00`; release manifest подтверждает `source_tree_dirty=false`. Локальная цель: Ubuntu 24.04 amd64.
+Чистый пакет собран из commit `bcbd3ca90ad46127cd902c20caf40f2d84e9f3d3`; release manifest подтверждает `source_tree_dirty=false`. Локальная цель: Ubuntu 24.04 amd64.
 
 | Артефакт | SHA-256 |
 |---|---|
-| `target/release-artifacts/0.3.15/lsg-standalone_0.3.15_amd64.deb` | `e580b1c8d0919c71dd70cf2074add06e47c764da1775739c7dcadf9ede90c014` |
-| `target/release-artifacts/0.3.15/sbom.spdx.json` | `d770d30bd2aa0367a306fb15131a41ea8211f27a3b67005ff8cb934a0b0929e8` |
+| `target/release-artifacts/0.3.15/lsg-standalone_0.3.15_amd64.deb` | `27e5fe0658f5b7127d19d47c099ea80662a03c06f7f3abc902a82ee31e8ba321` |
+| `target/release-artifacts/0.3.15/sbom.spdx.json` | `872700b474e98c1dcd128e8de16d34ae66dea9c04cebf9aed7b73c526a6b4bcc` |
 
 `sha256sum -c SHA256SUMS` и package validation прошли. SBOM формата SPDX 2.3 включает shipped application components. DEB unsigned и не устанавливался; systemd units проверены без установки или запуска служб.
 
