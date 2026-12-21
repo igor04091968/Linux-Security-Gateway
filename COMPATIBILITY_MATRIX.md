@@ -2,10 +2,10 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.28 DEB/SBOM from `bfc1772dc39bbb0ecfcf569dfe0894f842cc1e51`; `source_tree_dirty=false`; DEB `123458642060ef7528853be8389bc80d1b9dc681529206aeaa13148ebf9a1c41`; SBOM `714c86b4990ea940fa838136b929e58ee667d27d09696648a796be05ac7c2416`; `SHA256SUMS` verified|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|0.3.29 DEB/SBOM from `be4e1a226d64ec50b47033a80c064e2004c5bfad`; `source_tree_dirty=false`; DEB `1ee1bd730da713487b734bd12c36895af1d96c6bf281e458e75254605f8463d1`; SBOM `8b565e51449dafaa36797e5994847336b66e9e7da783aa952f53203fac4f4651`; `SHA256SUMS` verified|BUILD/PACKAGING PASS; unsigned; installation and service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
-|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.28 full CI PASS; `payload` screenshots are in `docs/evidence/`|
+|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.29 full CI PASS; synthetic screenshots are in `docs/evidence/`|
 |TASK-003.2 local kernel runtime|Previously accepted ten-cycle unprivileged read-only route discovery and independent oracle, documented in task report and Memora #9731|PASS for that bounded historical gate only|
 |Current-kernel nftables runtime|0.3.27 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`; native nftables oracle also returned `PermissionDenied`. Only anonymized status/count/timing data was retained.|READ PATH VERIFIED TO ERROR HANDLING; live data and successful oracle comparison NOT TESTED|
 |Current-kernel conntrack runtime|0.3.27 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`. The independent conntrack oracle is unavailable.|READ PATH VERIFIED TO ERROR HANDLING; live tuple decoding and oracle comparison NOT TESTED|
