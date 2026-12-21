@@ -23,7 +23,7 @@ use lsg_netfilter::{
     DecodedMessage, InventoryDump, build_inventory_request, build_set_elements_request,
     decode_dump_datagram,
 };
-use netlink_packet_core::Nla;
+use netlink_packet_core::{NLA_TYPE_MASK, Nla};
 use netlink_packet_netfilter::{
     NetfilterMessageInner, NetfilterProtoFamily,
     nftables::{
@@ -860,10 +860,29 @@ fn project_set_element(
                 result.object_reference = Some(value);
                 result.opaque |= !complete;
             }
+            SetElementAttribute::KeyEnd(attributes) => {
+                let mut recognized_key_end = false;
+                for attribute in attributes {
+                    if attribute.kind() & NLA_TYPE_MASK != 1
+                        || attribute.kind() != 1
+                        || recognized_key_end
+                    {
+                        result.opaque = true;
+                        continue;
+                    }
+                    recognized_key_end = true;
+                    let mut bytes = vec![0; attribute.value_len()];
+                    attribute.emit_value(&mut bytes);
+                    let (hex, complete) = bounded_hex(&bytes, MAX_SET_VALUE_BYTES);
+                    result.key_end_hex.get_or_insert(hex);
+                    result.key_end_len_bytes.get_or_insert(bytes.len() as u64);
+                    result.opaque |= !complete;
+                }
+                result.opaque |= !recognized_key_end;
+            }
             SetElementAttribute::UserData(_)
             | SetElementAttribute::Expression(_)
             | SetElementAttribute::ListExpressions(_)
-            | SetElementAttribute::KeyEnd(_)
             | SetElementAttribute::Other(_)
             | SetElementAttribute::Unspecified => result.opaque = true,
             _ => result.opaque = true,
@@ -1082,6 +1101,7 @@ fn now_seconds() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use netlink_packet_core::DefaultNla;
     use netlink_packet_core::NetlinkMessage;
     use netlink_packet_netfilter::{
         NetfilterHeader,
@@ -1303,6 +1323,45 @@ mod tests {
             "truncation and userdata are partial"
         );
         assert!(record.opaque);
+    }
+
+    #[test]
+    fn interval_set_key_end_is_bounded_and_unknown_nested_values_stay_opaque() {
+        let valid = project_set_element(
+            &[
+                SetElementAttribute::Key(DataAttribute::Value(vec![10, 0, 0, 1])),
+                SetElementAttribute::KeyEnd(vec![DefaultNla::new(1, vec![10, 0, 0, 8])]),
+            ],
+            3,
+        );
+        assert_eq!(valid.key_hex.as_deref(), Some("0x0a000001"));
+        assert_eq!(valid.key_end_hex.as_deref(), Some("0x0a000008"));
+        assert_eq!(valid.key_end_len_bytes, Some(4));
+        assert!(!valid.opaque);
+
+        let oversized = project_set_element(
+            &[SetElementAttribute::KeyEnd(vec![DefaultNla::new(
+                1,
+                vec![0xaa; 40],
+            )])],
+            4,
+        );
+        assert_eq!(oversized.key_end_len_bytes, Some(40));
+        assert_eq!(
+            oversized.key_end_hex.as_deref(),
+            Some(format!("0x{}", "aa".repeat(32)).as_str())
+        );
+        assert!(oversized.opaque);
+
+        let unknown = project_set_element(
+            &[SetElementAttribute::KeyEnd(vec![DefaultNla::new(
+                2,
+                vec![1, 2, 3, 4],
+            )])],
+            5,
+        );
+        assert_eq!(unknown.key_end_hex, None);
+        assert!(unknown.opaque);
     }
 
     #[test]

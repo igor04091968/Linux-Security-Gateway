@@ -1,4 +1,17 @@
-# LSG 0.3.9 — local release-program increment
+# LSG 0.3.10 — local release-program increment
+
+## Included in 0.3.10
+
+- Read-only nftables set-element projection now exposes supported interval `KEY_END` data as a bounded hex endpoint and renders `start..=end` in the Leptos discovery table.
+- Unsupported nested fields, duplicate values, unexpected flags and values above the projection limit remain OPAQUE/PARTIAL. IPC stays at protocol v8 because the existing DTO already carried the endpoint fields.
+
+## Verification
+
+`scripts/ci.sh` passed with 136 Rust tests, strict Rust/WASM Clippy, release/WASM builds, package validation, Playwright and HTTPS regression. Ten local unprivileged nftables cycles and the independent native oracle returned `PermissionDenied`, so live firewall discovery remains PARTIAL. `cargo audit` found no known vulnerable dependency and retained one allowed warning for unmaintained `paste 1.0.15` (`RUSTSEC-2024-0436`). Synthetic range screenshots passed review on desktop and mobile.
+
+Release status remains PARTIAL. The package is unsigned and not a production acceptance. No host firewall, route, interface, service or namespace was changed.
+
+## Earlier increment: 0.3.9
 
 ## Included in 0.3.9
 

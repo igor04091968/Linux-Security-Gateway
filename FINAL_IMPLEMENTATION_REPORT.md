@@ -2,14 +2,14 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.9
+**Latest implementation version:** 0.3.10
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
 ## Baseline and drift
 
 The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD when this continuation resumed was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
 
-The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Version 0.3.9 adds bounded typed nftables set/map projection over that base. Its detailed scope is in [the set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md).
+The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Version 0.3.9 adds bounded typed nftables set/map projection; version 0.3.10 adds bounded interval endpoints. See [the set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md) and [the interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md).
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
@@ -35,21 +35,23 @@ Version 0.3.7 adds bounded typed projections for the decoder-supported nftables 
 
 Version 0.3.9 adds ordered bounded projections for nftables set/map metadata and elements. The API/UI show keys as hex and verdict references as typed fields. Unknown, duplicate, oversized, nested and truncated values remain OPAQUE/PARTIAL; IPC is v8 and raw datagrams remain agent-local.
 
+Version 0.3.10 projects a recognized single `KEY_END` data value to the already-versioned DTO fields and renders it as a bounded hex range. Unknown nested values, duplicates and values over the bound remain OPAQUE/PARTIAL; IPC remains v8.
+
 ## Verification
 
-The full `scripts/ci.sh` runs passed for versions 0.3.8 and 0.3.9. Version 0.3.9 verification includes:
+The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
 
 - Formatting and strict Rust/WASM Clippy: PASS.
-- Workspace tests: 135 Rust tests passed.
+- Workspace tests: 136 Rust tests passed.
 - Release binaries and WASM build: PASS.
 - Agent self-test: PASS; it reported `netlink_socket_opened=false` and `privileged_operations=false`.
 - Dependency boundary checks: PASS; API/WASM have no Netlink dependency and collectors use fixed read-only requests.
 - Playwright browser checks and HTTPS regression: PASS. Synthetic set/map screenshots were inspected at 1440×900 and 390×844.
-- Ten sequential local nftables reads returned structured `PermissionDenied` in 23–46 ms each; the independent native `nft` oracle was also denied. These cycles verify fail-closed error handling but do not qualify live nftables collection, so FR-02 remains PARTIAL. No rule body or live network identity was persisted or logged.
-- Ubuntu 24.04 amd64 package assembly, service-file verification, SPDX 2.3 SBOM and SHA-256 manifest: PASS, without installation. Final 0.3.9 artifacts are under `target/release-artifacts/0.3.9/`.
+- Ten sequential local nftables reads returned structured `PermissionDenied` in 24–94 ms each; the independent native `nft` oracle was also denied. These cycles verify fail-closed error handling but do not qualify live nftables collection, so FR-02 remains PARTIAL. No rule body or live network identity was persisted or logged.
+- Ubuntu 24.04 amd64 package assembly, service-file verification, SPDX 2.3 SBOM and SHA-256 manifest: PASS, without installation. Final 0.3.10 artifacts are under `target/release-artifacts/0.3.10/`.
 - `cargo audit`: no vulnerable dependency finding; one allowed unmaintained-crate warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
 
-The 0.3.8 DEB, manifest, SPDX SBOM and SHA-256 sums remain under `target/release-artifacts/0.3.8/`. The latest 0.3.9 artifacts are under `target/release-artifacts/0.3.9/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
+The 0.3.8 and 0.3.9 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest 0.3.10 artifacts are under `target/release-artifacts/0.3.10/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
 ## Release gate
 
@@ -67,6 +69,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [Release notes](RELEASE_NOTES.md)
 - [FR-02 typed expression projection report](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [FR-02 set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md)
+- [FR-02 interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Prior-version SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.7/`

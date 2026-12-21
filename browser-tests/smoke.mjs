@@ -710,8 +710,8 @@ try {
           source_order: 0,
           key_hex: '0xc0000201',
           key_len_bytes: 4,
-          key_end_hex: null,
-          key_end_len_bytes: null,
+          key_end_hex: '0xc00002ff',
+          key_end_len_bytes: 4,
           data_hex: null,
           data_len_bytes: null,
           verdict_code: 'jump',
@@ -737,12 +737,20 @@ try {
   await page.getByRole('heading', { level: 1, name: 'Read-only Discovery' }).waitFor();
   await page.getByText('meta(key=Iifname)', { exact: false }).waitFor();
   await page.getByText('cmp(data=hex:fixture) [OPAQUE]', { exact: false }).waitFor();
-  await page.getByText('elements: #0 key=0xc0000201 data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
+  await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
+  const mobileTable = page.locator('.table-wrap');
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  const mobileSetRow = page.locator('.routing-table tbody tr').nth(1);
+  await mobileSetRow.scrollIntoViewIfNeeded();
+  const mobileSetRowBox = await mobileSetRow.boundingBox();
+  assert.ok(mobileSetRowBox && mobileSetRowBox.y < 844 && mobileSetRowBox.y + mobileSetRowBox.height > 0,
+    'mobile range row must be visible in the screenshot viewport');
+  await page.waitForTimeout(100);
   await take(page, 'nftables-expression-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');

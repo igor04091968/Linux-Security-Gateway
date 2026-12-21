@@ -162,6 +162,7 @@ FR-05 содержит ограниченную typed candidate schema и лок
 - [Read-only nftables discovery](FIREWALL_DISCOVERY.md)
 - [FR-02 typed expression projection increment](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [FR-02 set/map projection increment](FR02_SET_PROJECTION_IMPLEMENTATION.md)
+- [FR-02 interval-set projection increment](FR02_INTERVAL_SET_IMPLEMENTATION.md)
 - [ADR-016 Native nftables discovery](ARCHITECTURE_DECISION_RECORDS.md#adr-016--native-nftables-discovery)
 - [FR-05 candidate engine status](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [ADR-019 candidate configuration store](ARCHITECTURE_DECISION_RECORDS.md#adr-019--revision-checked-candidate-configuration-store)

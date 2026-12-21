@@ -1931,10 +1931,16 @@ fn FirewallDiscoveryPage() -> impl IntoView {
                                 attrs.extend(record.attribute_kinds.iter().map(u16::to_string));
                             }
                             let elements = record.set_elements.iter().map(|element| {
+                                let key = match (element.key_hex.as_deref(), element.key_end_hex.as_deref()) {
+                                    (Some(start), Some(end)) => format!("{start}..={end}"),
+                                    (Some(start), None) => start.to_string(),
+                                    (None, Some(end)) => format!("..={end}"),
+                                    (None, None) => "—".into(),
+                                };
                                 let data = element.verdict_code.as_ref().map(|code| {
                                     format!("verdict={code} chain={} id={}", element.verdict_chain.as_deref().unwrap_or("—"), element.verdict_chain_id.as_deref().unwrap_or("—"))
                                 }).or_else(|| element.data_hex.clone()).unwrap_or_else(|| "—".into());
-                                format!("#{} key={} data={} timeout={}ms expires={}ms flags={}{}", element.source_order, element.key_hex.as_deref().unwrap_or("—"), data, element.timeout_ms.as_deref().unwrap_or("—"), element.expiration_ms.as_deref().unwrap_or("—"), element.flags.map(|flags| format!("0x{flags:08x}")).unwrap_or_else(|| "—".into()), if element.opaque { " [OPAQUE]" } else { "" })
+                                format!("#{} key={} data={} timeout={}ms expires={}ms flags={}{}", element.source_order, key, data, element.timeout_ms.as_deref().unwrap_or("—"), element.expiration_ms.as_deref().unwrap_or("—"), element.flags.map(|flags| format!("0x{flags:08x}")).unwrap_or_else(|| "—".into()), if element.opaque { " [OPAQUE]" } else { "" })
                             }).collect::<Vec<_>>();
                             if !elements.is_empty() {
                                 attrs.push(format!("elements: {}", elements.join("; ")));
