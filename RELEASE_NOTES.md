@@ -6,6 +6,8 @@ Adds bounded typed projection for nftables `ct` expressions. The projection vali
 
 Full `scripts/ci.sh` passed with 167 Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit, and DEB validation. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; successful live reads are not verified, so FR-02 and the release remain PARTIAL. Desktop/mobile synthetic screenshots are `docs/evidence/nftables-ct-expression-synthetic-{1440x900,390x844}.png`.
 
+The unsigned Ubuntu 24.04 amd64 package and SPDX SBOM were rebuilt from clean source commit `f61f15fbef2939a358d402bc99df6360df7d94ee`; `source_tree_dirty=false` and `SHA256SUMS` verified. DEB SHA-256: `22c51b869192ddff4e4166184d5197006cda299eca5f2185cdd04bf7b90aaa30`; SBOM SHA-256: `712fe27c83ea5a8d1653434233334d574391549095375d307543d3952d009d31`. The package was not installed.
+
 ## Earlier increment: 0.3.21
 
 ## Included in 0.3.21
