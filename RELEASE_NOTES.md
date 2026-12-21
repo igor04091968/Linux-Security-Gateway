@@ -186,3 +186,12 @@ Verification for version 0.3.8: `scripts/ci.sh` passed with 130 workspace tests,
 This build is not RC 1.0 and is not signed. Full firewall expression semantics and independent runtime oracle, conntrack kernel permission/oracle, FR-04 network monitoring/drift, full FR-05 ownership and conflict engine, FR-06 management, FR-07 safe apply, FR-09 UI completion and multi-platform/production acceptance remain open. DEB installation, service start, upgrade, rollback and removal were not tested.
 
 No production network configuration was changed.
+# LSG 0.3.26 — local release-program increment
+
+## Included in 0.3.26
+
+Adds bounded nftables `masq` and `redir` expression projections using their distinct Linux v6.12 NLA layouts. BE32 flags are optional; protocol-register IDs are retained only when both endpoints are present. Register IDs are not presented as ports, and omitted values are not synthesized. Unknown flags/attributes, duplicate fields, malformed encodings and unpaired registers remain OPAQUE/PARTIAL. IPC v8 and the shared read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 175 workspace Rust tests, fmt, strict Rust/WASM Clippy, release/WASM builds, dependency-boundary checks, cargo audit, package validation, Playwright desktop/mobile and HTTPS regression. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; live decoding remains unverified, so FR-02 and the release stay PARTIAL. Screenshots use synthetic data: `docs/evidence/nftables-masq-redir-synthetic-*.png`.
+
+The clean-source Ubuntu 24.04 amd64 package and checksums are recorded after the documentation commit in the implementation report and release readiness matrix. The package is unsigned and was not installed.

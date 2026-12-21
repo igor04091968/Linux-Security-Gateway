@@ -2,6 +2,8 @@
 
 Статус: **PARTIAL implementation** в рамках LSG Release Program 1.0. Источник выключен по умолчанию. Этот этап не предоставляет write operations.
 
+Версия 0.3.26 добавляет bounded projections для nftables `masq` и `redir`. Разные NLA layouts сверены с Linux v6.12 и локальным UAPI: BE32 flags могут отсутствовать, а протокольные регистры представлены только парой BE32 IDs. Порядок и исходные идентификаторы сохраняются; значения портов не выводятся из ID регистров. Неизвестные, повторяющиеся, malformed поля и неполная пара оставляют projection partial. См. [FR-02 masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md).
+
 ## Путь данных
 
 ```text

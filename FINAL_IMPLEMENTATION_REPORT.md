@@ -1,11 +1,11 @@
 # LSG Release Program 1.0 — implementation report
 
 **Status: PARTIAL — not a Release Candidate.**  
-**Report date:** 2026-12-21
-**Latest implementation version:** 0.3.25
+**Report date:** 2026-12-22
+**Latest implementation version:** 0.3.26
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The current increment, 0.3.25, adds bounded `limit` and `quota` nftables expression projections. Full `scripts/ci.sh` passed with 173 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The clean-source Ubuntu 24.04 amd64 package was rebuilt from `3c63be1e7791f1c245d995012e9d8c999f9fa435`; its manifest records `source_tree_dirty=false`. DEB SHA-256 `b389a9430896711fe95ab9ef417d33ea54d687cb9e5a93ec6448a4c10e0d1769`, SPDX SBOM SHA-256 `56c4fec1b8521ea2255ff66bb241fb427c230011a61913f4f57e7d954a42e509`; `SHA256SUMS` passed. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The current increment, 0.3.26, adds bounded nftables `masq` and `redir` projections while retaining protocol-register IDs as references instead of claiming they are port values. Full `scripts/ci.sh` passed with 175 workspace Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency-boundary checks, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live data remains unverified. `cargo audit` retains one allowed unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The CI-built package came from a dirty source tree and is not a release artifact. The unsigned package was not installed. FR-02 and the overall release stay PARTIAL. See [masq/redir report](FR02_MASQ_REDIR_IMPLEMENTATION.md), [limit/quota report](FR02_LIMIT_QUOTA_IMPLEMENTATION.md), [fib report](FR02_FIB_IMPLEMENTATION.md), [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -20,6 +20,12 @@ The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b
 Version 0.3.24 code is committed as `14bc1ae710cace39caa6e8260b00e08295bb5b3d`, from baseline `d4ccff59b91f889fbea75f7d73d9ecc35c41fa72`. Its implementation report records the fixtures, screenshots, runtime limitation, and full CI result.
 
 Version 0.3.25 code is committed as `de17a9ec3731a652fecb8c2bd29ccff7a2114d14`, from baseline `4c78d13f516236fccffe3be647ac5cf578600a9e`. Its report records the kernel layouts, offline fixtures, screenshots, CI evidence and runtime limitation.
+
+## Version 0.3.26 increment
+
+The shared expression decoder now handles Linux v6.12 nftables `masq` and `redir` NLA layouts. The attributes use different numeric assignments per expression; the projection preserves input order, optional BE32 flags and paired BE32 protocol-register IDs. It validates the known NAT flag mask, wire widths and byte order, duplicates, unknown attributes, register IDs and pair completeness. It does not infer translated ports from register references. IPC v8 and the shared raw-first read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 175 Rust tests, fmt, strict Clippy, release/WASM builds, dependency boundaries, `cargo audit`, DEB validation, Browser CI and HTTPS regression. Browser fixtures verify the typed output and synthetic desktop/mobile views. Ten local nftables and ten conntrack requests returned structured `PermissionDenied`; native nftables oracle also returned `PermissionDenied`. Successful live decoding remains NOT TESTED. See [the increment report](FR02_MASQ_REDIR_IMPLEMENTATION.md). No host network, Netfilter, namespace or service state changed.
 
 ## Version 0.3.25 increment
 
