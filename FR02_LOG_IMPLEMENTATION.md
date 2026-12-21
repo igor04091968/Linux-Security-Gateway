@@ -24,6 +24,8 @@ Wire layout проверен по Linux v6.12 [`net/netfilter/nft_log.c`](https:
 
 `cargo +1.95.0 test --offline -p lsg-netfilter`: 25 tests passed. Полный `scripts/ci.sh` завершил workspace с 163 Rust tests; fmt, строгий Rust/WASM Clippy, release/WASM builds, Playwright browser checks, HTTPS regression и DEB/SBOM validation прошли. `cargo audit` не нашёл известных уязвимостей; сохранено одно предупреждение о неподдерживаемом `paste 1.0.15` (`RUSTSEC-2024-0436`).
 
+После documentation commit выполнена clean-source package validation для Ubuntu 24.04 amd64; manifest source commit `a0e62e0431bf3dd188a0720c7d30731abad73d84`, `source_tree_dirty=false`. DEB SHA-256: `52eabef89b7a7505342566c632def9996041c496f2c04d15377a7b75032135ce`; SPDX SBOM SHA-256: `6e3dec137245c1aad8e4e3b7215c3071a256373daf53bb0dd0f9406ade769d31`. `sha256sum -c SHA256SUMS` verified the package, SBOM and release manifest. The package is unsigned and was not installed.
+
 Synthetic screenshots: [desktop](docs/evidence/nftables-log-synthetic-1440x900.png), [mobile](docs/evidence/nftables-log-synthetic-390x844.png).
 
 ## Runtime и ограничения

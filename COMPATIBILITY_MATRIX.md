@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.20 full CI; DEB/SBOM validation and `systemd-analyze verify` in a temporary root|BUILD/PACKAGING PASS; clean-source hash pinning, installation and service lifecycle NOT TESTED for 0.3.20|
+|Ubuntu 24.04, amd64, local developer account|0.3.20 clean-source DEB/SBOM from `a0e62e0431bf3dd188a0720c7d30731abad73d84`, manifest `source_tree_dirty=false`, `SHA256SUMS` verified; `systemd-analyze verify` in a temporary root|BUILD/PACKAGING PASS; installation and service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, and bounded nftables expression/stateful-object DTO fixtures|0.3.20 full CI PASS; reject/log captures are in `docs/evidence/`|
