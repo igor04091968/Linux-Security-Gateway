@@ -32,6 +32,6 @@ Production commit: `90c74742c932bc819c55adfe17543dddb0ea7d85`
 
 Источник остаётся явным local read-only режимом; новых операций записи нет. Полный browser CI выполнил десять последовательных nftables API cycles: все вернули `PermissionDenied`, 0 API/agent records и 24–49 мс длительности. Независимый nftables oracle также вернул `PermissionDenied`. Отдельно conntrack browser smoke прошёл десять циклов fail-closed (`PermissionDenied`, 0 records); это не заменяет успешный nftables runtime. Поэтому live firewall inventory не подтверждён, FR-02 и Release Program остаются PARTIAL.
 
-CI package validation прошла на Ubuntu 24.04 amd64 и проверила DEB contents, SBOM и systemd unit definitions в staging root. Пакет из CI собран с незакоммиченными документационными изменениями; перед фиксацией package hash он будет пересобран из чистого source commit. Пакет не устанавливался.
+CI package validation прошла на Ubuntu 24.04 amd64. После документационного commit `4f7309f909e94b164c82cad6d831205552710c76` пакет пересобран с manifest `source_tree_dirty=false`: `target/release-artifacts/0.3.17/lsg-standalone_0.3.17_amd64.deb`, SHA-256 `1dfc1cd9675614ab58f11e9aedeb04d4d1fff07963853a60ac4a7bfbf28cccd2`. SPDX 2.3 SBOM: `target/release-artifacts/0.3.17/sbom.spdx.json`, SHA-256 `f6438bbb2a715c5f372117475c8fe5ca67cfb50ca3e9201e0f982d68587078c8`. `sha256sum -c SHA256SUMS` прошёл для пакета, SBOM и manifest. Пакет не устанавливался.
 
 Сетевые настройки, firewall, маршруты, интерфейсы и службы не менялись.

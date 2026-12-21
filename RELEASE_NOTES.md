@@ -6,6 +6,8 @@ Standalone nftables `connlimit` objects now expose a bounded typed connection th
 
 The layout and network byte order were verified against Linux v6.12 `net/netfilter/nft_connlimit.c` and its UAPI definitions. The implementation, API and runtime collector remain read-only. Live nftables reads are denied by this development environment, so FR-02 and the release remain PARTIAL.
 
+The clean-source Ubuntu 24.04 amd64 package and SPDX 2.3 SBOM are in `target/release-artifacts/0.3.17/`. Their SHA-256 values are recorded in the [connlimit implementation report](FR02_CONNLIMIT_IMPLEMENTATION.md) and release manifest. The package is unsigned and uninstalled.
+
 ## Earlier increment: 0.3.16
 
 ## Included in 0.3.16

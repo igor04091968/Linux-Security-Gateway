@@ -5,7 +5,7 @@
 **Latest implementation version:** 0.3.17
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), and 0.3.17 (connlimit). Version 0.3.17 full CI passed with 157 Rust tests, strict Clippy, release/WASM builds, browser and HTTPS checks, and package validation. Ten local nftables reads and the independent oracle returned `PermissionDenied`; live firewall data remains unverified. FR-02 and the overall release stay PARTIAL. See [quota/limit evidence](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md) and [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md).
+The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), and 0.3.17 (connlimit). Version 0.3.17 full CI passed with 157 Rust tests, strict Clippy, release/WASM builds, browser and HTTPS checks, and package validation. The clean Ubuntu 24.04 amd64 DEB was rebuilt from `4f7309f909e94b164c82cad6d831205552710c76` with `source_tree_dirty=false`; DEB SHA-256 is `1dfc1cd9675614ab58f11e9aedeb04d4d1fff07963853a60ac4a7bfbf28cccd2` and SPDX SBOM SHA-256 is `f6438bbb2a715c5f372117475c8fe5ca67cfb50ca3e9201e0f982d68587078c8`. Ten local nftables reads and the independent oracle returned `PermissionDenied`; live firewall data remains unverified. FR-02 and the overall release stay PARTIAL. See [quota/limit evidence](FR02_STATEFUL_OBJECTS_IMPLEMENTATION.md) and [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -17,7 +17,7 @@ Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PA
 
 ## Implemented in this increment
 
-- Version 0.3.8 (current implementation increment): immutable local desired-revision chain with parent links, optimistic base CAS, atomic candidate/revision/audit commit, retry idempotency, candidate/revision immutability triggers and a 1,000-revision / 256 MiB storage cap. The observed host state remains independently `not_adopted`.
+- Version 0.3.8: immutable local desired-revision chain with parent links, optimistic base CAS, atomic candidate/revision/audit commit, retry idempotency, candidate/revision immutability triggers and a 1,000-revision / 256 MiB storage cap. The observed host state remains independently `not_adopted`.
 - Added authenticated `GET /api/v1/configuration/desired` and `POST /api/v1/configuration/candidates/{id}/commit` requiring both edit and confirm permissions. Leptos distinguishes observed and desired state. Browser regression verifies a committed local desired model does not mark the host managed or apply it.
 - Additional offline tests cover pre-validation rejection, immutable/idempotent commit, audit rollback, desired revision chaining, stale base, and history bounds.
 
@@ -71,7 +71,7 @@ Version 0.3.12 verification: full `scripts/ci.sh` completed with exit 0 and 142 
 
 The clean-source Ubuntu 24.04 amd64 package and manifest were rebuilt from implementation commit `971d95153477dbd24bfa49324c6af89185fd3401` (`source_tree_dirty=false`) and checksum-validated. The 0.3.12 DEB SHA-256 is `ae89303eac1ac99ad74c7df765f52fedb7c2204077959846aa50a54ffa17a9b4`; the SPDX SBOM SHA-256 is `295136f9f00765dbbb930f6e5d1e2341cf53529254fecf03ab9b5733698aa928`. The package is unsigned and was not installed. Historical 0.3.11 artifacts are under `target/release-artifacts/0.3.11/`.
 
-The 0.3.8–0.3.14 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest artifacts are under `target/release-artifacts/0.3.14/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
+The 0.3.8–0.3.17 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest artifacts are under `target/release-artifacts/0.3.17/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
 ## Release gate
 
@@ -99,4 +99,4 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
-- Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.12/`
+- Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.17/`
