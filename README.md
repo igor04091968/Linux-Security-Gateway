@@ -142,7 +142,7 @@ Routing/Policy/Neighbour discovery работает по тому же лока�
 
 ## Ограничения
 
-FR-05 содержит ограниченную typed candidate schema и локальную immutable desired-revision chain с atomic audit/CAS. Schema validation остаётся offline-only, desired revision не отражает running host state и не применяет конфигурацию. Ownership/conflict engine, backend validation, Apply/watchdog/rollback и typed per-field editor отсутствуют. Также не закрыты резервное восстановление, межпользовательский privileged IPC, MFA, установка DEB/systemd и production deployment. Native nftables projection остаётся частичной: известные поля expressions, sets/maps и flowtable devices типизированы; неизвестные атрибуты, неполные verdict/NAT/counter semantics и flowtable extensions помечаются OPAQUE/PARTIAL.
+FR-05 содержит ограниченную typed candidate schema и локальную immutable desired-revision chain с atomic audit/CAS. Schema validation остаётся offline-only, desired revision не отражает running host state и не применяет конфигурацию. Ownership/conflict engine, backend validation, Apply/watchdog/rollback и typed per-field editor отсутствуют. Также не закрыты резервное восстановление, межпользовательский privileged IPC, MFA, установка DEB/systemd и production deployment. Native nftables projection остаётся частичной: известные поля rules, chains, sets/maps и flowtables типизированы; неизвестные атрибуты, неполные verdict/register/NAT/counter-object semantics и расширения flowtable помечаются OPAQUE/PARTIAL.
 
 ## Архитектурные материалы
 

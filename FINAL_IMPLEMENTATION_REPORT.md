@@ -43,9 +43,11 @@ Version 0.3.12 projects supported nested `immediate` verdict codes, chain names,
 
 Version 0.3.13 projects bounded flowtable names, tables, handles, hook metadata, ordered device names, reference counts and known offload/counter flags. Unknown, duplicate, malformed and oversized nested fields remain OPAQUE/PARTIAL. It does not prove offload activation or interpret packet flow.
 
+Version 0.3.14 adds bounded nftables chain projection for base-hook number/name, signed priority, devices, type, policy, flags and 64-bit byte/packet counters. Unknown policies/hooks, duplicate attributes, malformed counter widths, unknown nested attributes and oversized fields remain OPAQUE/PARTIAL. It does not decode complete rule control flow.
+
 ## Verification
 
-Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; nftables runtime reads were denied by local permissions. See the [focused report](FR02_FLOWTABLE_IMPLEMENTATION.md). A clean-source package was rebuilt from documentation commit `f2c9ba94725dee71652627dfe6ddfaebb4a3f2ab`; its manifest records `source_tree_dirty=false`. The Ubuntu 24.04 amd64 DEB SHA-256 is `526b337df0904a6f8b1601b641318c1575d55a5c21303558a879750e8fdb4540`, and SPDX SBOM SHA-256 is `cb58a987c7074bc9bf4da182bd6973faee6c737429cd9ea12c2c19d2690837ee`. The package is unsigned and not installed.
+Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; see the [flowtable report](FR02_FLOWTABLE_IMPLEMENTATION.md). Version 0.3.14 full CI passed with 150 Rust tests, strict Rust/WASM Clippy, release/WASM builds, package validation, cargo audit, Playwright and HTTPS regression; ten local Netfilter reads and the independent `nft` oracle returned `PermissionDenied`. Chain screenshots use synthetic data at 1440×900 and 390×844. See the [chain report](FR02_CHAIN_IMPLEMENTATION.md). The clean-source 0.3.13 package is documented under `target/release-artifacts/0.3.13/`; the 0.3.14 package rebuild is pending the implementation commit.
 
 The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
 
@@ -87,6 +89,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 NAT/counter projection report](FR02_NAT_COUNTER_IMPLEMENTATION.md)
 - [FR-02 verdict projection report](FR02_VERDICT_IMPLEMENTATION.md)
 - [FR-02 flowtable projection report](FR02_FLOWTABLE_IMPLEMENTATION.md)
+- [FR-02 chain projection report](FR02_CHAIN_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Current package, SBOM, manifest, and checksums: `target/release-artifacts/0.3.12/`

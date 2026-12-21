@@ -1,6 +1,12 @@
-# LSG 0.3.13 — local release-program increment
+# LSG 0.3.14 — local release-program increment
 
-## Included in 0.3.13
+## Included in 0.3.14
+
+The native read-only chain inventory now projects supported base-chain hook number/name, signed hook priority, interface references, chain type, policy, flags and 64-bit chain counters into existing generic attributes. Unknown, duplicate, malformed and oversized values remain OPAQUE/PARTIAL. IPC stays at v8 and the runtime request set remains GET-only.
+
+The full CI passed with 150 Rust tests, strict Clippy, release/WASM, package validation, cargo audit, Playwright and HTTPS regression. Ten local unprivileged Netfilter reads and the `nft` oracle returned `PermissionDenied`; no live chain data was available. Desktop/mobile proof uses synthetic fixtures under `docs/evidence/`. FR-02 and release status remain PARTIAL.
+
+## Earlier increment: 0.3.13
 
 - Read-only flowtable discovery exposes supported table/name/handle, hook number/priority, ordered device references, reference count and known offload/counter flags using IPC v8.
 - Nested attributes are length-checked and bounded. Unknown, repeated, malformed and oversized fields remain OPAQUE/PARTIAL.

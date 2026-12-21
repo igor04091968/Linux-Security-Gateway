@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.13, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.14, not production acceptance.
 
 ## Verified controls
 
@@ -17,6 +17,7 @@
 - The 0.3.11 projection reads only bounded native NAT expression fields and per-rule u64 counters. Register IDs are shown without resolving packet dataflow; malformed, duplicated, flagged, or unknown values remain incomplete and rule records remain read only.
 - The 0.3.12 projection exposes a bounded subset of `immediate` verdict codes and chain references. Unknown/duplicate fields and incomplete jump targets stay OPAQUE/PARTIAL; no execution or write operation is enabled.
 - Version 0.3.13 flowtable nested decoding has explicit byte, device and field limits. Malformed NLA framing, unknown flags, duplicate singleton values and unsupported attributes mark the record partial; raw attributes stay agent-local.
+- Version 0.3.14 chain projection bounds hook/device/counter fields. Unknown policies, hook values, duplicate fields, malformed counter widths, oversized nested attributes and unknown NLA stay partial; counter values remain 64-bit decimal strings.
 - The API rejects root and network administration capability. The agent self-test did not open a Netlink socket or execute privileged operations.
 - DEB and systemd validation ran in a temporary package tree; the package and service units were not installed or started.
 - Browser tests use synthetic data. Application diagnostics do not intentionally expose raw Netlink datagrams or candidate values in audit events.
