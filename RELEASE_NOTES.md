@@ -1,4 +1,12 @@
-# LSG 0.3.22 — local release-program increment
+# LSG 0.3.23 — local release-program increment
+
+## Included in 0.3.23
+
+Adds bounded typed projection for nftables `objref` expressions: named immediate stateful-object references and object-map references through a source register and set name. Names, known object IDs, register wire encoding, required fields, duplicates, and mutually exclusive modes are checked. The transaction-only `SET_ID` attribute stays opaque when encountered. IPC v8 and the shared read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 169 workspace Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit, and package validation. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; successful live reads are not verified, so FR-02 and the release remain PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-objref-expression-synthetic-*.png`.
+
+## Earlier increment: 0.3.22
 
 ## Included in 0.3.22
 

@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.22
+**Latest implementation version:** 0.3.23
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), 0.3.17 (connlimit), 0.3.18 (ct_helper), 0.3.19 (reject), 0.3.20 (LOG/NFLOG), 0.3.21 (queue), and 0.3.22 (`ct` expression). Version 0.3.22 full `scripts/ci.sh` passed: 167 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency audit and DEB validation. Ten nftables and ten conntrack runtime cycles returned `PermissionDenied`; live firewall/conntrack data remains unverified. The audit retains one unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). The clean-source Ubuntu 24.04 amd64 package from `f61f15fbef2939a358d402bc99df6360df7d94ee` records `source_tree_dirty=false`; DEB SHA-256 `22c51b869192ddff4e4166184d5197006cda299eca5f2185cdd04bf7b90aaa30`, SPDX SBOM SHA-256 `712fe27c83ea5a8d1653434233334d574391549095375d307543d3952d009d31`, and `SHA256SUMS` verified. The package is unsigned and was not installed. FR-02 and the overall release stay PARTIAL. See [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
+The latest FR-02 increments are 0.3.15 (standalone counter), 0.3.16 (quota/limit), 0.3.17 (connlimit), 0.3.18 (ct_helper), 0.3.19 (reject), 0.3.20 (LOG/NFLOG), 0.3.21 (queue), 0.3.22 (`ct`), and 0.3.23 (`objref`). Version 0.3.23 full `scripts/ci.sh` passed: 169 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks, HTTPS regression, dependency audit and DEB validation. Ten nftables and ten conntrack runtime cycles returned `PermissionDenied`; successful live data remains unverified. The audit retains one unmaintained-dependency warning for `paste 1.0.15` (RUSTSEC-2024-0436). Clean-source 0.3.23 package build and hash pin are pending. FR-02 and the overall release stay PARTIAL. See [objref report](FR02_OBJREF_IMPLEMENTATION.md), [ct report](FR02_CT_EXPRESSION_IMPLEMENTATION.md), [queue report](FR02_QUEUE_IMPLEMENTATION.md), [log report](FR02_LOG_IMPLEMENTATION.md), [reject report](FR02_REJECT_IMPLEMENTATION.md), [connlimit report](FR02_CONNLIMIT_IMPLEMENTATION.md) and [ct_helper report](FR02_CT_HELPER_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -15,7 +15,7 @@ The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Ver
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
-The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. Documentation/package hash pinning is a separate follow-up commit.
+The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 
 ## Implemented in this increment
 
@@ -53,9 +53,11 @@ Version 0.3.15 adds bounded standalone counter-object projection and fixes big-e
 
 Version 0.3.22 adds bounded nftables `ct` expression projection using the existing typed attributes and IPC v8. It checks getter/setter register modes, key IDs, direction selectors, widths, byte-order markers and duplicates. The decoder does not evaluate register contents, conntrack state transitions or full rule dataflow.
 
+Version 0.3.23 adds bounded nftables `objref` expression projection for named immediate objects and object-map references. The source register, type ID, and names are checked against Linux v6.12 dump encoding. Transaction-only `SET_ID` and unknown/malformed/mixed fields remain opaque or partial.
+
 ## Verification
 
-Version 0.3.22 full `scripts/ci.sh` completed with exit 0: 167 workspace Rust tests, fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, cargo audit, DEB validation, Playwright and HTTPS regression passed. Browser screenshots show synthetic `ct` projection at desktop/mobile sizes. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; the native nft oracle also returned `PermissionDenied`, and the conntrack oracle was unavailable. These cycles verify the denied-read path only; successful live projection is NOT TESTED. `cargo audit` reported no known vulnerable dependencies and retained the allowed `paste 1.0.15` advisory. The CI package was built from a dirty source tree and is not the clean-source release artifact. FR-02 and the release remain PARTIAL. No network, Netfilter, service or namespace state changed.
+Version 0.3.23 full `scripts/ci.sh` completed with exit 0: 169 workspace Rust tests, fmt, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, cargo audit, DEB validation, Playwright and HTTPS regression passed. Browser screenshots show synthetic `objref` projection at desktop/mobile sizes. Ten local nftables and ten conntrack API cycles returned structured `PermissionDenied`; the native nft oracle also returned `PermissionDenied`, and the conntrack oracle was unavailable. These cycles verify the denied-read path only; successful live projection is NOT TESTED. `cargo audit` reported no known vulnerable dependencies and retained the allowed `paste 1.0.15` advisory. The CI package was built from a dirty source tree and is not the clean-source release artifact. FR-02 and the release remain PARTIAL. No network, Netfilter, service or namespace state changed.
 
 Version 0.3.12 verification passed with 142 Rust tests and a clean package build. Version 0.3.13 full CI passed with 146 Rust tests; see the [flowtable report](FR02_FLOWTABLE_IMPLEMENTATION.md). Version 0.3.14 full CI passed with 150 Rust tests, strict Rust/WASM Clippy, release/WASM builds, package validation, cargo audit, Playwright and HTTPS regression; ten local Netfilter reads and the independent `nft` oracle returned `PermissionDenied`. Chain screenshots use synthetic data at 1440×900 and 390×844. See the [chain report](FR02_CHAIN_IMPLEMENTATION.md). The clean-source Ubuntu 24.04 amd64 package was rebuilt from commit `6a6dd6d34be597ecb65c48de5a4fba31f0997ee5`; its manifest records `source_tree_dirty=false`. DEB SHA-256 is `f453ee179c63837eae42447e6142139b95121dde55b8d6bdc8b3b26966ebf075`, and SPDX SBOM SHA-256 is `b84723e818d19edc789f5eac974a8a27eb68d56dd79c63fe004fd3b3eb9eec6c`. Package validation passed; the package is unsigned and not installed.
 
@@ -95,6 +97,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [Release notes](RELEASE_NOTES.md)
 - [FR-02 typed expression projection report](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [FR-02 `ct` expression report](FR02_CT_EXPRESSION_IMPLEMENTATION.md)
+- [FR-02 object-reference expression report](FR02_OBJREF_IMPLEMENTATION.md)
 - [FR-02 set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md)
 - [FR-02 interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md)
 - [FR-02 NAT/counter projection report](FR02_NAT_COUNTER_IMPLEMENTATION.md)
