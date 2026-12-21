@@ -1,4 +1,12 @@
-# LSG 0.3.15 — local release-program increment
+# LSG 0.3.16 — local release-program increment
+
+## Included in 0.3.16
+
+Standalone nftables `quota` and `limit` objects now expose bounded typed values through the existing firewall record DTO and IPC v8. Quota values remain 64-bit, including consumed bytes. Limit exposes its 64-bit rate/unit, burst, type, and supported inversion flag. Unknown/duplicate/malformed values and unsupported flags stay OPAQUE/PARTIAL. Wire widths and endianness were checked against Linux v6.12 implementation sources.
+
+Synthetic fixtures add quota and limit records for desktop/mobile browser proof. Live nftables reads remain permission-limited in this development environment; FR-02 and the release remain PARTIAL.
+
+## Earlier increment: 0.3.15
 
 ## Included in 0.3.15
 

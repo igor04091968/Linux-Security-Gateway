@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.16: adds bounded standalone nftables quota and limit object projections with verified network-order widths, values, and supported flags. Unknown, duplicate, malformed and oversized data remains OPAQUE/PARTIAL; typed IPC v8 is unchanged.
 - Version 0.3.15: corrected big-endian decoding for nftables flowtable/object scalar fields, added bounded standalone counter-object projection with 64-bit counters, and capped projected text fields. Synthetic desktop/mobile browser evidence was added; native firewall reads remain blocked by local `PermissionDenied`.
 - Version 0.3.14: nftables chains now expose bounded base-hook, signed priority, policy, type, device references and 64-bit chain counters through IPC v8. Unknown, repeated, malformed and oversized fields remain OPAQUE/PARTIAL.
 - Version 0.3.13: nftables flowtable projection now exposes table/name/handle, hook metadata, ordered device references, use count and supported flags through existing typed attributes. Malformed, unknown, repeated and oversized fields remain OPAQUE/PARTIAL.
