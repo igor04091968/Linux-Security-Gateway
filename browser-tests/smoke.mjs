@@ -686,10 +686,20 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp'],
+        expressions: ['meta', 'cmp', 'nat', 'counter'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
+          { name: 'nat', decoded: true, attributes: [
+            { kind: 1, field: 'type', value: 'snat (0)', recognized: true },
+            { kind: 2, field: 'family', value: 'ipv4 (2)', recognized: true },
+            { kind: 3, field: 'address_register_min', value: 'Reg1 (1)', recognized: true },
+            { kind: 7, field: 'flags', value: '0x00000003', recognized: true },
+          ] },
+          { name: 'counter', decoded: true, attributes: [
+            { kind: 1, field: 'bytes', value: '4294967297', recognized: true },
+            { kind: 2, field: 'packets', value: '8589934594', recognized: true },
+          ] },
         ],
         attributes: [],
         set_elements: [],
@@ -737,6 +747,8 @@ try {
   await page.getByRole('heading', { level: 1, name: 'Read-only Discovery' }).waitFor();
   await page.getByText('meta(key=Iifname)', { exact: false }).waitFor();
   await page.getByText('cmp(data=hex:fixture) [OPAQUE]', { exact: false }).waitFor();
+  await page.getByText('nat(type=snat (0); family=ipv4 (2); address_register_min=Reg1 (1); flags=0x00000003)', { exact: false }).waitFor();
+  await page.getByText('counter(bytes=4294967297; packets=8589934594)', { exact: false }).waitFor();
   await page.getByText('elements: #0 key=0xc0000201..=0xc00002ff data=verdict=jump chain=allowed id=7', { exact: false }).waitFor();
   await page.getByText('synthetic_browser_fixture', { exact: false }).waitFor();
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 1440x900');
@@ -744,8 +756,15 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await noHorizontalOverflow(page, 'synthetic nft expression DTO 390x844');
   const mobileTable = page.locator('.table-wrap');
-  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   const mobileSetRow = page.locator('.routing-table tbody tr').nth(1);
+  await mobileSetRow.scrollIntoViewIfNeeded();
+  await mobileTable.evaluate(element => { element.scrollLeft = 300; });
+  await page.waitForTimeout(100);
+  const mobileExpressionHeader = await page.locator('.routing-table thead th').nth(3).boundingBox();
+  assert.ok(mobileExpressionHeader && mobileExpressionHeader.x >= 0 && mobileExpressionHeader.x < 390,
+    'mobile expression column must be visible in its horizontal scroll region');
+  await take(page, 'nftables-expression-nat-mobile-390x844.png');
+  await mobileTable.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await mobileSetRow.scrollIntoViewIfNeeded();
   const mobileSetRowBox = await mobileSetRow.boundingBox();
   assert.ok(mobileSetRowBox && mobileSetRowBox.y < 844 && mobileSetRowBox.y + mobileSetRowBox.height > 0,

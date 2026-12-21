@@ -2,8 +2,9 @@
 
 ## Unreleased · LSG Release Program 1.0
 
-- Version 0.3.9: agent stores bounded typed set/map attributes and set elements, including key/data bytes, verdict-map references, flags, timeout and expiration. Unknown, repeated, nested, or truncated values remain visible as OPAQUE/PARTIAL. IPC is protocol v8; API search includes set content and the browser fixture verifies verdict-map rendering.
+- Version 0.3.11: nftables rules now expose bounded typed NAT mode/family/register/flags and 64-bit byte/packet counter fields. Unknown, duplicate, malformed and truncated fields remain OPAQUE/PARTIAL; register values are not evaluated as packet addresses.
 - Version 0.3.10: the typed nftables projection decodes the supported interval `KEY_END` value, retains its bounded hex bytes and renders a range. Unknown nested values, duplicate attributes and oversized values still produce OPAQUE/PARTIAL.
+- Version 0.3.9: agent stores bounded typed set/map attributes and set elements, including key/data bytes, verdict-map references, flags, timeout and expiration. Unknown, repeated, nested, or truncated values remain visible as OPAQUE/PARTIAL. IPC is protocol v8; API search includes set content and the browser fixture verifies verdict-map rendering.
 - Version 0.3.8: FR-05 добавил неизменяемую локальную цепочку desired revisions, optimistic CAS, идемпотентную фиксацию schema-validated candidate и атомарный audit. Observed host configuration остаётся отдельной `not_adopted` проекцией; фиксация модели не применяет её.
 - Добавлены `GET /api/v1/configuration/desired` и RBAC/CSRF-защищённый `POST /api/v1/configuration/candidates/{id}/commit`. UI показывает разницу host/desired state и позволяет подтвердить только локальную revision после schema validation.
 - Revision/Candidate/Audit хранятся одной SQLite-транзакцией; при отказе аудита фиксация откатывается. Кандидат становится неизменяемым после фиксации, stale base приводит к конфликту. История ограничена 1,000 revision и 256 MiB без удаления старых записей.

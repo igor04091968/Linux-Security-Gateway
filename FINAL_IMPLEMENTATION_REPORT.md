@@ -2,14 +2,14 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-21
-**Latest implementation version:** 0.3.10
+**Latest implementation version:** 0.3.11
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
 ## Baseline and drift
 
 The program named `71b94e0e2ea84d74507c473def222122bcb9074d` as its expected starting point. That commit was an ancestor, not the current checkout: the actual HEAD when this continuation resumed was `8d504bbb6233029f4b88696fced8a00866dd0069`, after the already committed read-only nftables/conntrack, partial monitoring, local package, candidate-engine, sampler and nftables expression increments. No baseline reset was performed. The 0.3.8 desired-revision increment was committed as `e9b259cb1c91755e5ebc5a71a83a07025359b25f`.
 
-The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Version 0.3.9 adds bounded typed nftables set/map projection; version 0.3.10 adds bounded interval endpoints. See [the set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md) and [the interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md).
+The 0.3.8 evidence checkpoint is `e080b25b12eed3a04fdb4491c897bad7be9118e7`. Version 0.3.9 adds bounded typed nftables set/map projection; version 0.3.10 adds bounded interval endpoints; version 0.3.11 projects limited NAT expression fields and per-rule counters. See the [set/map](FR02_SET_PROJECTION_IMPLEMENTATION.md), [interval-set](FR02_INTERVAL_SET_IMPLEMENTATION.md), and [NAT/counter](FR02_NAT_COUNTER_IMPLEMENTATION.md) reports.
 
 Memora baseline #9731 was read from the local replica. It confirms TASK-003.2 PASS only within its local READ-ONLY scope. Historical TASK-000 and TASK-003.1 statuses were not changed.
 
@@ -37,6 +37,8 @@ Version 0.3.9 adds ordered bounded projections for nftables set/map metadata and
 
 Version 0.3.10 projects a recognized single `KEY_END` data value to the already-versioned DTO fields and renders it as a bounded hex range. Unknown nested values, duplicates and values over the bound remain OPAQUE/PARTIAL; IPC remains v8.
 
+Version 0.3.11 recognizes a constrained subset of `nat` and `counter` expression attributes. NAT projection exposes SNAT/DNAT type, IPv4/IPv6 family, register identifiers and bounded flags. Counter projection keeps kernel `u64` packet/byte values as decimal strings. Neither feature evaluates register flow, translated addresses, full NAT semantics, or named counter objects. Duplicate, malformed, absent-required, unsupported and truncated fields remain incomplete; IPC remains v8.
+
 ## Verification
 
 The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Version 0.3.10 verification includes:
@@ -50,6 +52,8 @@ The full `scripts/ci.sh` runs passed for versions 0.3.8, 0.3.9 and 0.3.10. Versi
 - Ten sequential local nftables reads returned structured `PermissionDenied` in 24–94 ms each; the independent native `nft` oracle was also denied. These cycles verify fail-closed error handling but do not qualify live nftables collection, so FR-02 remains PARTIAL. No rule body or live network identity was persisted or logged.
 - Ubuntu 24.04 amd64 package assembly, service-file verification, SPDX 2.3 SBOM and SHA-256 manifest: PASS, without installation. Final 0.3.10 artifacts are under `target/release-artifacts/0.3.10/`.
 - `cargo audit`: no vulnerable dependency finding; one allowed unmaintained-crate warning for transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
+
+Version 0.3.11 verification: the full `scripts/ci.sh` completed with exit 0. All 140 workspace tests passed, along with strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, `cargo audit`, package validation, browser tests and HTTPS regression. The browser fixture displayed typed NAT fields and wide counters at 1440×900 and 390×844. Ten local read-only Netfilter cycles and the independent `nft` oracle returned `PermissionDenied`; this verifies fail-closed behavior only, so FR-02 remains PARTIAL. `cargo audit` found no known vulnerabilities and retained the existing `paste 1.0.15` advisory. A clean-source package build is verified separately after the implementation commit.
 
 The 0.3.8 and 0.3.9 DEB, manifest, SPDX SBOM and SHA-256 sums remain under their matching `target/release-artifacts/` directories. The latest 0.3.10 artifacts are under `target/release-artifacts/0.3.10/`. Each manifest records its source commit and tree state. Package signatures are absent. Browser evidence uses synthetic data and is stored under `docs/evidence/`.
 
@@ -70,6 +74,7 @@ No privileged runtime test, configuration Apply, firewall/routing change, servic
 - [FR-02 typed expression projection report](FR02_TYPED_EXPRESSION_IMPLEMENTATION.md)
 - [FR-02 set/map projection report](FR02_SET_PROJECTION_IMPLEMENTATION.md)
 - [FR-02 interval-set projection report](FR02_INTERVAL_SET_IMPLEMENTATION.md)
+- [FR-02 NAT/counter projection report](FR02_NAT_COUNTER_IMPLEMENTATION.md)
 - [Configuration engine implementation note](CONFIGURATION_ENGINE_IMPLEMENTATION.md)
 - [Configuration revision implementation report](CONFIGURATION_REVISION_IMPLEMENTATION.md)
 - Prior-version SBOM, package, manifest, and checksums: `target/release-artifacts/0.3.7/`

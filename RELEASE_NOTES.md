@@ -1,4 +1,17 @@
-# LSG 0.3.10 — local release-program increment
+# LSG 0.3.11 — local release-program increment
+
+## Included in 0.3.11
+
+- Read-only rule discovery now projects nftables `nat` mode/family/register references/flags and native 64-bit per-rule byte/packet counter values through the existing typed DTO and UI.
+- Unknown expression types stay opaque. Duplicate, flagged, malformed-width, incomplete counter, unsupported family/type/register/flag fields are marked incomplete. NAT register identifiers do not get interpreted as packet addresses; IPC remains v8.
+
+## Verification
+
+`cargo fmt --check`, strict Rust/WASM Clippy, all 140 workspace tests, release and WASM builds, `cargo audit`, package validation, Playwright, and HTTPS regression passed in `scripts/ci.sh` (exit 0). Browser fixtures rendered NAT and wide counter fields in DEMO at desktop and mobile sizes. Ten local read-only Netfilter cycles and the independent native oracle returned `PermissionDenied`; live firewall discovery remains PARTIAL. `cargo audit` found no known vulnerable dependency and retained the allowed `paste 1.0.15` unmaintained advisory (`RUSTSEC-2024-0436`).
+
+FR-02 and the release remain PARTIAL. The clean-source local package and manifest are generated after the implementation commit. No live firewall data was obtained under the available local permissions. No host firewall, route, interface, service or namespace was changed.
+
+## Earlier increment: 0.3.10
 
 ## Included in 0.3.10
 

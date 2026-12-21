@@ -6,7 +6,8 @@
 
 use netlink_packet_core::ParseableParametrized;
 use netlink_packet_core::{
-    NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage, NetlinkPayload, Nla,
+    DefaultNla, NLA_TYPE_MASK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkHeader, NetlinkMessage,
+    NetlinkPayload, Nla,
 };
 use netlink_packet_netfilter::{
     NetfilterHeader, NetfilterMessage, NetfilterMessageInner, NetfilterProtoFamily,
@@ -831,13 +832,22 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             }
         }
         Expressions::Other {
-            attributes: values, ..
-        } => {
-            for value in values {
-                projection_complete &=
-                    push_expr_attribute(&mut attributes, value.kind(), "unknown", None, false);
+            expression_type,
+            attributes: values,
+        } => match (name.as_str(), expression_type.as_str()) {
+            ("counter", "counter") => {
+                projection_complete &= project_counter_expression(values, &mut attributes);
             }
-        }
+            ("nat", "nat") => {
+                projection_complete &= project_nat_expression(values, &mut attributes);
+            }
+            _ => {
+                for value in values {
+                    projection_complete &=
+                        push_expr_attribute(&mut attributes, value.kind(), "unknown", None, false);
+                }
+            }
+        },
         _ => {}
     }
     ExpressionProjection {
@@ -845,6 +855,140 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
         decoded: projection_complete && attributes.iter().all(|attribute| attribute.recognized),
         attributes,
     }
+}
+
+fn project_counter_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // NFTA_COUNTER_BYTES and NFTA_COUNTER_PACKETS are native-endian NLA_U64.
+    // The kernel can omit either value; absence stays visible as absence and
+    // makes the expression projection incomplete.
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen_bytes = false;
+    let mut seen_packets = false;
+    let mut seen_padding = false;
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let (field, number, duplicate) = match kind {
+            1 => {
+                let duplicate = seen_bytes;
+                seen_bytes = true;
+                ("bytes", read_nla_u64(value), duplicate)
+            }
+            2 => {
+                let duplicate = seen_packets;
+                seen_packets = true;
+                ("packets", read_nla_u64(value), duplicate)
+            }
+            3 => {
+                let duplicate = seen_padding;
+                seen_padding = true;
+                let valid = raw_kind == 3 && value.value_len() == 0 && !duplicate;
+                complete &= push_expr_attribute(output, raw_kind, "padding", None, valid);
+                complete &= valid;
+                continue;
+            }
+            _ => {
+                complete &= push_expr_attribute(output, raw_kind, "unknown", None, false);
+                continue;
+            }
+        };
+        let valid = raw_kind == kind && number.is_some() && !duplicate;
+        let text = number.map(|value| value.to_string());
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+    complete &= seen_bytes && seen_packets;
+    complete
+}
+
+fn project_nat_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // NAT fields identify the register data flow. They do not disclose the
+    // packet address by themselves, so this deliberately does not infer a
+    // translated address or claim full rule semantics.
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 8];
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (1..=7).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            1 => {
+                let value = read_nla_u32(value);
+                let text = value.map(|value| match value {
+                    0 => "snat (0)".to_owned(),
+                    1 => "dnat (1)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                let valid = value.is_some_and(|value| value <= 1);
+                ("type", text, valid)
+            }
+            2 => {
+                let value = read_nla_u32(value);
+                let text = value.map(|value| match value {
+                    2 => "ipv4 (2)".to_owned(),
+                    10 => "ipv6 (10)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                let valid = value.is_some_and(|value| matches!(value, 2 | 10));
+                ("family", text, valid)
+            }
+            3 => nat_register_attribute("address_register_min", value),
+            4 => nat_register_attribute("address_register_max", value),
+            5 => nat_register_attribute("protocol_register_min", value),
+            6 => nat_register_attribute("protocol_register_max", value),
+            7 => {
+                let flags = read_nla_u32(value);
+                let text = flags.map(|flags| format!("0x{flags:08x}"));
+                ("flags", text, flags.is_some_and(|flags| flags & !0x7f == 0))
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = raw_kind == kind && !duplicate && valid;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+    complete &= seen[1] && seen[2];
+    complete
+}
+
+fn nat_register_attribute(
+    field: &'static str,
+    value: &DefaultNla,
+) -> (&'static str, Option<String>, bool) {
+    let register = read_nla_u32(value).map(Register::from);
+    let text = register.map(format_register);
+    let valid = register.is_some_and(|register| !matches!(register, Register::Other(_)));
+    (field, text, valid)
+}
+
+fn read_nla_u32(value: &DefaultNla) -> Option<u32> {
+    if value.value_len() != 4 {
+        return None;
+    }
+    let mut bytes = [0; 4];
+    value.emit_value(&mut bytes);
+    Some(u32::from_ne_bytes(bytes))
+}
+
+fn read_nla_u64(value: &DefaultNla) -> Option<u64> {
+    if value.value_len() != 8 {
+        return None;
+    }
+    let mut bytes = [0; 8];
+    value.emit_value(&mut bytes);
+    Some(u64::from_ne_bytes(bytes))
 }
 
 fn format_register(register: Register) -> String {
@@ -909,6 +1053,7 @@ fn bounded_text(value: &str, maximum: usize) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use netlink_packet_core::{DefaultNla, Emitable};
 
     const KNOWN: &[u8] = include_bytes!("../fixtures/known_rule.bin");
     const UNKNOWN_EXPRESSION: &[u8] = include_bytes!("../fixtures/unknown_expression.bin");
@@ -1005,6 +1150,162 @@ mod tests {
         assert!(payload.decoded);
         assert_eq!(payload.attributes.len(), 3);
         assert_eq!(payload.attributes[1].value.as_deref(), Some("12"));
+    }
+
+    #[test]
+    fn counter_expression_keeps_wide_native_values_and_requires_complete_pair() {
+        let expression = Expressions::Other {
+            expression_type: "counter".into(),
+            attributes: vec![
+                DefaultNla::new(1, 0x1_0000_0001_u64.to_ne_bytes().to_vec()),
+                DefaultNla::new(2, 0x2_0000_0002_u64.to_ne_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("counter".into(), &expression);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "bytes");
+        assert_eq!(
+            projection.attributes[0].value.as_deref(),
+            Some("4294967297")
+        );
+        assert_eq!(projection.attributes[1].field, "packets");
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("8589934594")
+        );
+
+        let incomplete = project_expression(
+            "counter".into(),
+            &Expressions::Other {
+                expression_type: "counter".into(),
+                attributes: vec![DefaultNla::new(1, 0_u64.to_ne_bytes().to_vec())],
+            },
+        );
+        assert!(!incomplete.decoded);
+        assert_eq!(incomplete.attributes.len(), 1);
+        assert_eq!(incomplete.attributes[0].value.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn nat_expression_projects_register_syntax_and_rejects_unknown_or_duplicate_fields() {
+        let expression = Expressions::Other {
+            expression_type: "nat".into(),
+            attributes: vec![
+                DefaultNla::new(1, 0_u32.to_ne_bytes().to_vec()),
+                DefaultNla::new(2, 2_u32.to_ne_bytes().to_vec()),
+                DefaultNla::new(3, 1_u32.to_ne_bytes().to_vec()),
+                DefaultNla::new(5, 2_u32.to_ne_bytes().to_vec()),
+                DefaultNla::new(7, 3_u32.to_ne_bytes().to_vec()),
+            ],
+        };
+        let projection = project_expression("nat".into(), &expression);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "type");
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("snat (0)"));
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("ipv4 (2)"));
+        assert_eq!(projection.attributes[2].value.as_deref(), Some("Reg1 (1)"));
+        assert_eq!(
+            projection.attributes[4].value.as_deref(),
+            Some("0x00000003")
+        );
+
+        let duplicate_and_unknown = project_expression(
+            "nat".into(),
+            &Expressions::Other {
+                expression_type: "nat".into(),
+                attributes: vec![
+                    DefaultNla::new(1, 1_u32.to_ne_bytes().to_vec()),
+                    DefaultNla::new(1, 0_u32.to_ne_bytes().to_vec()),
+                    DefaultNla::new(2, 10_u32.to_ne_bytes().to_vec()),
+                    DefaultNla::new(99, vec![0xde, 0xad]),
+                ],
+            },
+        );
+        assert!(!duplicate_and_unknown.decoded);
+        assert_eq!(duplicate_and_unknown.attributes.len(), 4);
+        assert!(!duplicate_and_unknown.attributes[1].recognized);
+        assert_eq!(duplicate_and_unknown.attributes[3].field, "unknown");
+        assert_eq!(duplicate_and_unknown.attributes[3].value, None);
+    }
+
+    #[test]
+    fn typed_counter_expression_parser_preserves_field_order_and_flags_as_opaque() {
+        let values = [
+            DefaultNla::new(1, 9_u64.to_ne_bytes().to_vec()),
+            DefaultNla::new(2, 4_u64.to_ne_bytes().to_vec()),
+        ];
+        let mut wire = Vec::new();
+        for value in &values {
+            let start = wire.len();
+            wire.resize(start + value.buffer_len(), 0);
+            value.emit(&mut wire[start..]);
+        }
+        let decoded = Expressions::parse_with_param(&wire, Some("counter".into())).unwrap();
+        let projection = project_expression("counter".into(), &decoded);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].value.as_deref(), Some("9"));
+        assert_eq!(projection.attributes[1].value.as_deref(), Some("4"));
+
+        let flagged = project_expression(
+            "counter".into(),
+            &Expressions::Other {
+                expression_type: "counter".into(),
+                attributes: vec![
+                    DefaultNla::new(1 | 0x4000, 1_u64.to_ne_bytes().to_vec()),
+                    DefaultNla::new(2, 1_u64.to_ne_bytes().to_vec()),
+                ],
+            },
+        );
+        assert!(!flagged.decoded);
+        assert!(!flagged.attributes[0].recognized);
+    }
+
+    #[test]
+    fn malformed_numeric_widths_unknown_enums_and_projection_overflow_stay_incomplete() {
+        let malformed_counter = project_expression(
+            "counter".into(),
+            &Expressions::Other {
+                expression_type: "counter".into(),
+                attributes: vec![
+                    DefaultNla::new(1, vec![1; 7]),
+                    DefaultNla::new(2, 0_u64.to_ne_bytes().to_vec()),
+                ],
+            },
+        );
+        assert!(!malformed_counter.decoded);
+        assert_eq!(malformed_counter.attributes[0].value, None);
+        assert!(!malformed_counter.attributes[0].recognized);
+
+        let malformed_nat = project_expression(
+            "nat".into(),
+            &Expressions::Other {
+                expression_type: "nat".into(),
+                attributes: vec![
+                    DefaultNla::new(1, 9_u32.to_ne_bytes().to_vec()),
+                    DefaultNla::new(2, 2_u32.to_ne_bytes().to_vec()),
+                    DefaultNla::new(3, vec![1, 2, 3]),
+                ],
+            },
+        );
+        assert!(!malformed_nat.decoded);
+        assert_eq!(
+            malformed_nat.attributes[0].value.as_deref(),
+            Some("unknown (9)")
+        );
+        assert_eq!(malformed_nat.attributes[2].value, None);
+        assert!(!malformed_nat.attributes[2].recognized);
+
+        let too_many = project_expression(
+            "counter".into(),
+            &Expressions::Other {
+                expression_type: "counter".into(),
+                attributes: (0..MAX_EXPRESSION_ATTRIBUTES + 1)
+                    .map(|_| DefaultNla::new(99, vec![]))
+                    .collect(),
+            },
+        );
+        assert!(!too_many.decoded);
+        assert_eq!(too_many.attributes.len(), MAX_EXPRESSION_ATTRIBUTES);
     }
 
     #[test]
