@@ -20,6 +20,6 @@ This is a bounded structural projection of one expression. It does not execute F
 - Synthetic Browser CI displayed the `fib` projection at 1440×900 and 390×844. The screenshots are `docs/evidence/nftables-fib-expression-synthetic-1440x900.png` and `docs/evidence/nftables-fib-expression-synthetic-390x844.png`; both were visually inspected.
 - The ten local nftables API cycles and ten conntrack API cycles each returned structured `PermissionDenied`. They verify the denied-read path only. Successful live nftables decoding and independent native-oracle comparison are NOT TESTED.
 - `cargo audit` found no known vulnerable dependency and retained one allowed unmaintained-dependency warning for `paste 1.0.15` (`RUSTSEC-2024-0436`).
-- CI package validation passed for Ubuntu 24.04 amd64. That package was assembled from a dirty source tree and is not the clean-source artifact. The clean-source package is recorded after the documentation commit.
+- CI package validation passed for Ubuntu 24.04 amd64. Separately, the clean-source package was rebuilt with `scripts/package-release.sh --no-build` from `d2b227112f311877064340f250e3b09ad8d569b7`; its manifest records `source_tree_dirty=false`. `SHA256SUMS` verification passed. DEB SHA-256: `cec7d979fb500f2f4faeafd56fdde48b02cc758471154f664cbf554c3bc4a3de`; SPDX SBOM SHA-256: `cbd6c8743a5d69cfe930faf689d2c3c6e13e21e3c2f5276f8edca1927ad9869d`. The package is unsigned and was not installed.
 
 FR-02 and Release 1.0 remain PARTIAL. No network, Netfilter, namespace, or service state was changed; the package was not installed.

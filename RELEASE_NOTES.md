@@ -6,7 +6,7 @@ Adds bounded typed projection for nftables `fib` expressions. The destination re
 
 Full `scripts/ci.sh` passed with 171 workspace Rust tests, strict Clippy, release/WASM builds, browser checks, HTTPS regression, audit and package validation. Ten local nftables and ten conntrack API cycles returned `PermissionDenied`; successful live decoding remains unverified, so FR-02 and the release remain PARTIAL. Synthetic desktop/mobile screenshots are in `docs/evidence/nftables-fib-expression-synthetic-*.png`.
 
-The CI package was assembled from a dirty source tree and is not a release artifact. A clean-source Ubuntu 24.04 amd64 DEB/SBOM and verified checksums are recorded in the implementation report after the docs commit. The package is unsigned and was not installed.
+The CI package was assembled from a dirty source tree and is not a release artifact. A clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from `d2b227112f311877064340f250e3b09ad8d569b7` with `source_tree_dirty=false`. DEB SHA-256: `cec7d979fb500f2f4faeafd56fdde48b02cc758471154f664cbf554c3bc4a3de`; SPDX SBOM SHA-256: `cbd6c8743a5d69cfe930faf689d2c3c6e13e21e3c2f5276f8edca1927ad9869d`. `SHA256SUMS` passed. The package is unsigned and was not installed.
 
 # LSG 0.3.23 — local release-program increment
 
