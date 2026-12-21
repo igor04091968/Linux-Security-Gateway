@@ -858,6 +858,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("ct", "ct") => {
                 projection_complete &= project_conntrack_expression(values, &mut attributes);
             }
+            ("objref", "objref") => {
+                projection_complete &= project_object_reference_expression(values, &mut attributes);
+            }
             _ => {
                 for value in values {
                     projection_complete &=
@@ -1584,6 +1587,135 @@ fn conntrack_get_key_supported(key: u32) -> bool {
 
 fn conntrack_set_key_supported(key: u32) -> bool {
     matches!(key, 3 | 4 | 13 | 17 | 18)
+}
+
+fn project_object_reference_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_objref_dump emits either IMM_TYPE + IMM_NAME or
+    // SET_SREG + SET_NAME. SET_ID is a transaction selector and is not
+    // emitted by the dump path, so keep it opaque if a response contains it.
+    const IMM_TYPE: u16 = 1;
+    const IMM_NAME: u16 = 2;
+    const SET_SREG: u16 = 3;
+    const SET_NAME: u16 = 4;
+    const SET_ID: u16 = 5;
+    const NFT_NAME_MAXLEN: usize = 256;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 6];
+    let mut immediate_type = None;
+    let mut immediate_name = None;
+    let mut set_register = None;
+    let mut set_name = None;
+    let mut has_immediate_type = false;
+    let mut has_immediate_name = false;
+    let mut has_set_register = false;
+    let mut has_set_name = false;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (IMM_TYPE..=SET_ID).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            IMM_TYPE => {
+                has_immediate_type = true;
+                immediate_type = read_nla_be_u32(value);
+                let name = immediate_type.and_then(nft_object_type_name);
+                (
+                    "object_type",
+                    immediate_type.map(|kind| {
+                        name.map(|name| format!("{name} ({kind})"))
+                            .unwrap_or_else(|| format!("unknown ({kind})"))
+                    }),
+                    raw_kind == (IMM_TYPE | NLA_F_NET_BYTEORDER) && name.is_some(),
+                )
+            }
+            IMM_NAME => {
+                has_immediate_name = true;
+                immediate_name = read_nla_string(value, NFT_NAME_MAXLEN);
+                (
+                    "object_name",
+                    immediate_name.clone(),
+                    raw_kind == IMM_NAME
+                        && immediate_name.as_ref().is_some_and(|name| !name.is_empty()),
+                )
+            }
+            SET_SREG => {
+                has_set_register = true;
+                set_register = read_nla_be_u32(value).map(Register::from);
+                let valid_register =
+                    set_register.is_some_and(|register| !matches!(register, Register::Other(_)));
+                (
+                    "source_register",
+                    set_register.map(format_register),
+                    raw_kind == (SET_SREG | NLA_F_NET_BYTEORDER) && valid_register,
+                )
+            }
+            SET_NAME => {
+                has_set_name = true;
+                set_name = read_nla_string(value, NFT_NAME_MAXLEN);
+                (
+                    "set_name",
+                    set_name.clone(),
+                    raw_kind == SET_NAME && set_name.as_ref().is_some_and(|name| !name.is_empty()),
+                )
+            }
+            SET_ID => ("set_id", None, false),
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    let immediate_mode =
+        has_immediate_type && has_immediate_name && !has_set_register && !has_set_name;
+    let set_mode = has_set_register && has_set_name && !has_immediate_type && !has_immediate_name;
+    if !immediate_mode && !set_mode {
+        complete = false;
+        for attribute in output.iter_mut() {
+            match attribute.kind & NLA_TYPE_MASK {
+                IMM_TYPE | IMM_NAME if has_immediate_type || has_immediate_name => {
+                    attribute.recognized = false;
+                }
+                SET_SREG | SET_NAME if has_set_register || has_set_name => {
+                    attribute.recognized = false;
+                }
+                _ => {}
+            }
+        }
+    }
+    if immediate_mode && (immediate_type.is_none() || immediate_name.is_none())
+        || set_mode && (set_register.is_none() || set_name.is_none())
+    {
+        complete = false;
+    }
+    complete
+}
+
+fn nft_object_type_name(object_type: u32) -> Option<&'static str> {
+    Some(match object_type {
+        1 => "counter",
+        2 => "quota",
+        3 => "ct_helper",
+        4 => "limit",
+        5 => "connlimit",
+        6 => "tunnel",
+        7 => "ct_timeout",
+        8 => "secmark",
+        9 => "ct_expect",
+        10 => "synproxy",
+        _ => return None,
+    })
 }
 
 fn read_nla_be_u32(value: &DefaultNla) -> Option<u32> {
@@ -2410,6 +2542,123 @@ mod tests {
         assert!(!missing_register.decoded);
 
         assert!(project(valid_get()).decoded);
+    }
+
+    #[test]
+    fn object_reference_expression_projects_immediate_and_set_modes() {
+        let immediate = Expressions::Other {
+            expression_type: "objref".into(),
+            attributes: vec![
+                DefaultNla::new(1 | NLA_F_NET_BYTEORDER, 1_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(2, b"counter_main\0".to_vec()),
+            ],
+        };
+        let projection = project_expression("objref".into(), &immediate);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "object_type");
+        assert_eq!(
+            projection.attributes[0].value.as_deref(),
+            Some("counter (1)")
+        );
+        assert_eq!(projection.attributes[1].field, "object_name");
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("counter_main")
+        );
+
+        let mut wire = vec![0; immediate.buffer_len()];
+        immediate.emit(&mut wire);
+        let parsed = Expressions::parse_with_param(&wire, Some("objref".into())).unwrap();
+        assert_eq!(project_expression("objref".into(), &parsed), projection);
+
+        let object_map = Expressions::Other {
+            expression_type: "objref".into(),
+            attributes: vec![
+                DefaultNla::new(3 | NLA_F_NET_BYTEORDER, 8_u32.to_be_bytes().to_vec()),
+                DefaultNla::new(4, b"object_map\0".to_vec()),
+            ],
+        };
+        let projection = project_expression("objref".into(), &object_map);
+        assert!(projection.decoded);
+        assert_eq!(projection.attributes[0].field, "source_register");
+        assert_eq!(projection.attributes[1].field, "set_name");
+        assert_eq!(
+            projection.attributes[1].value.as_deref(),
+            Some("object_map")
+        );
+    }
+
+    #[test]
+    fn object_reference_expression_rejects_unknown_duplicate_malformed_and_mixed_fields() {
+        let project = |attributes| {
+            project_expression(
+                "objref".into(),
+                &Expressions::Other {
+                    expression_type: "objref".into(),
+                    attributes,
+                },
+            )
+        };
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let name = || DefaultNla::new(2, b"counter_main\0".to_vec());
+
+        let unknown_type = project(vec![be32(1, 99), name()]);
+        assert!(!unknown_type.decoded);
+        assert_eq!(
+            unknown_type.attributes[0].value.as_deref(),
+            Some("unknown (99)")
+        );
+        assert!(!unknown_type.attributes[0].recognized);
+
+        let duplicate_name = project(vec![be32(1, 1), name(), name()]);
+        assert!(!duplicate_name.decoded);
+        assert!(!duplicate_name.attributes[2].recognized);
+
+        let missing_type = project(vec![name()]);
+        assert!(!missing_type.decoded);
+        assert!(!missing_type.attributes[0].recognized);
+
+        let malformed_name = project(vec![
+            be32(1, 1),
+            DefaultNla::new(2, b"unterminated".to_vec()),
+        ]);
+        assert!(!malformed_name.decoded);
+        assert!(!malformed_name.attributes[1].recognized);
+
+        let wrong_type_byte_order = project(vec![
+            DefaultNla::new(1, 1_u32.to_ne_bytes().to_vec()),
+            name(),
+        ]);
+        assert!(!wrong_type_byte_order.decoded);
+        assert!(!wrong_type_byte_order.attributes[0].recognized);
+
+        let unknown_attribute = project(vec![be32(1, 1), name(), DefaultNla::new(99, vec![1])]);
+        assert!(!unknown_attribute.decoded);
+        assert!(!unknown_attribute.attributes[2].recognized);
+
+        let transaction_set_id = project(vec![
+            be32(3, 1),
+            DefaultNla::new(4, b"object_map\0".to_vec()),
+            DefaultNla::new(5, 7_u32.to_ne_bytes().to_vec()),
+        ]);
+        assert!(!transaction_set_id.decoded);
+        assert!(!transaction_set_id.attributes[2].recognized);
+
+        let mixed_modes = project(vec![
+            be32(1, 1),
+            name(),
+            be32(3, 1),
+            DefaultNla::new(4, b"object_map\0".to_vec()),
+        ]);
+        assert!(!mixed_modes.decoded);
+        assert!(
+            mixed_modes
+                .attributes
+                .iter()
+                .all(|attribute| !attribute.recognized)
+        );
     }
 
     #[test]
