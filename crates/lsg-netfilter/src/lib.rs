@@ -820,6 +820,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("numgen", "numgen") => {
                 projection_complete &= project_numgen_expression(values, &mut attributes);
             }
+            ("hash", "hash") => {
+                projection_complete &= project_hash_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2536,6 +2539,165 @@ fn project_numgen_expression(
         }
     } else {
         complete = false;
+    }
+    complete
+}
+
+fn project_hash_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_hash_dump emits scalar fields as BE32. Jenkins mode
+    // consumes a source register; symmetric mode derives its input from skb.
+    const SREG: u16 = 1;
+    const DREG: u16 = 2;
+    const LEN: u16 = 3;
+    const MODULUS: u16 = 4;
+    const SEED: u16 = 5;
+    const OFFSET: u16 = 6;
+    const TYPE: u16 = 7;
+    const TYPE_JENKINS: u32 = 0;
+    const TYPE_SYMMETRIC: u32 = 1;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 8];
+    let mut source = None;
+    let mut destination = None;
+    let mut length = None;
+    let mut modulus = None;
+    let mut offset = None;
+    let mut hash_type = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (SREG..=TYPE).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            SREG => {
+                source = read_nla_be_u32(value).map(Register::from);
+                (
+                    "source_register",
+                    source.map(format_register),
+                    source.is_some_and(payload_register_id_supported),
+                )
+            }
+            DREG => {
+                destination = read_nla_be_u32(value).map(Register::from);
+                (
+                    "destination_register",
+                    destination.map(format_register),
+                    destination.is_some_and(payload_register_id_supported),
+                )
+            }
+            LEN => {
+                length = read_nla_be_u32(value);
+                (
+                    "length_bytes",
+                    length.map(|number| number.to_string()),
+                    length.is_some_and(|number| (1..=u8::MAX as u32).contains(&number)),
+                )
+            }
+            MODULUS => {
+                modulus = read_nla_be_u32(value);
+                (
+                    "modulus",
+                    modulus.map(|number| number.to_string()),
+                    modulus.is_some_and(|number| number != 0),
+                )
+            }
+            SEED => {
+                let seed = read_nla_be_u32(value);
+                (
+                    "seed",
+                    seed.map(|number| number.to_string()),
+                    seed.is_some(),
+                )
+            }
+            OFFSET => {
+                offset = read_nla_be_u32(value);
+                (
+                    "offset",
+                    offset.map(|number| number.to_string()),
+                    offset.is_some(),
+                )
+            }
+            TYPE => {
+                hash_type = read_nla_be_u32(value);
+                let text = hash_type.map(|number| match number {
+                    TYPE_JENKINS => "jenkins (0)".to_owned(),
+                    TYPE_SYMMETRIC => "symmetric (1)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "hash_type",
+                    text,
+                    hash_type.is_some_and(|number| number <= TYPE_SYMMETRIC),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[DREG as usize] && seen[MODULUS as usize] && seen[TYPE as usize];
+    let Some(destination) = destination else {
+        return false;
+    };
+    let Some(modulus) = modulus else {
+        return false;
+    };
+    let Some(hash_type) = hash_type else {
+        return false;
+    };
+
+    let destination_fits = payload_register_fits(destination, 4);
+    complete &= destination_fits;
+    if !destination_fits {
+        mark_expression_attribute_unrecognized(output, DREG);
+    }
+
+    match hash_type {
+        TYPE_JENKINS => {
+            complete &= seen[SREG as usize] && seen[LEN as usize];
+            let Some(source) = source else {
+                return false;
+            };
+            let Some(length) = length else {
+                return false;
+            };
+            let source_fits = payload_register_fits(source, length);
+            complete &= source_fits;
+            if !source_fits {
+                mark_expression_attribute_unrecognized(output, SREG);
+            }
+        }
+        TYPE_SYMMETRIC => {
+            for unexpected in [SREG, LEN, SEED] {
+                if seen[unexpected as usize] {
+                    complete = false;
+                    mark_expression_attribute_unrecognized(output, unexpected);
+                }
+            }
+        }
+        _ => return false,
+    }
+
+    // Zero offset is omitted by the kernel dump. Use that kernel default only
+    // for validation and keep the field absent in the published projection.
+    let range_offset = offset.unwrap_or(0);
+    let range_fits = modulus != 0 && range_offset.checked_add(modulus - 1).is_some();
+    complete &= range_fits;
+    if !range_fits {
+        mark_expression_attribute_unrecognized(output, OFFSET);
+        mark_expression_attribute_unrecognized(output, MODULUS);
     }
     complete
 }
@@ -4789,6 +4951,145 @@ mod tests {
             ])
             .decoded
         );
+    }
+
+    #[test]
+    fn hash_expression_projects_jenkins_and_symmetric_dump_modes() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+
+        // A missing Jenkins seed means the kernel generated one; a zero offset
+        // is omitted by dump. Neither absence is replaced in the projection.
+        let jenkins = project_expression(
+            "hash".into(),
+            &Expressions::Other {
+                expression_type: "hash".into(),
+                attributes: vec![
+                    be32(1, 23),
+                    be32(2, 23),
+                    be32(3, 4),
+                    be32(4, 32),
+                    be32(7, 0),
+                ],
+            },
+        );
+        assert!(jenkins.decoded, "{jenkins:?}");
+        assert_eq!(jenkins.attributes[0].field, "source_register");
+        assert_eq!(jenkins.attributes[2].field, "length_bytes");
+        assert_eq!(
+            jenkins.attributes.last().unwrap().value.as_deref(),
+            Some("jenkins (0)")
+        );
+
+        let symmetric = project_expression(
+            "hash".into(),
+            &Expressions::Other {
+                expression_type: "hash".into(),
+                attributes: vec![be32(2, 1), be32(4, 256), be32(7, 1)],
+            },
+        );
+        assert!(symmetric.decoded, "{symmetric:?}");
+        assert_eq!(symmetric.attributes.len(), 3);
+        assert_eq!(
+            symmetric.attributes[2].value.as_deref(),
+            Some("symmetric (1)")
+        );
+
+        let explicit_seed_and_offset = project_expression(
+            "hash".into(),
+            &Expressions::Other {
+                expression_type: "hash".into(),
+                attributes: vec![
+                    be32(1, 1),
+                    be32(2, 8),
+                    be32(3, 16),
+                    be32(4, 32),
+                    be32(5, 0x1020_3040),
+                    be32(6, 5),
+                    be32(7, 0),
+                ],
+            },
+        );
+        assert!(
+            explicit_seed_and_offset.decoded,
+            "{explicit_seed_and_offset:?}"
+        );
+        assert_eq!(explicit_seed_and_offset.attributes[4].field, "seed");
+        assert_eq!(explicit_seed_and_offset.attributes[5].field, "offset");
+    }
+
+    #[test]
+    fn hash_expression_rejects_invalid_mode_ranges_attributes_and_register_windows() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "hash".into(),
+                &Expressions::Other {
+                    expression_type: "hash".into(),
+                    attributes,
+                },
+            )
+        };
+        let jenkins = || vec![be32(1, 1), be32(2, 8), be32(3, 4), be32(4, 5), be32(7, 0)];
+
+        let mut overflow = jenkins();
+        overflow[3] = be32(4, 2);
+        overflow.push(be32(6, u32::MAX));
+        let overflow = project(overflow);
+        assert!(!overflow.decoded);
+        assert!(!overflow.attributes[3].recognized);
+        assert!(!overflow.attributes[5].recognized);
+
+        assert!(!project(vec![be32(2, 1), be32(4, 1), be32(7, 0)]).decoded);
+        assert!(
+            !project(vec![
+                be32(1, 1),
+                be32(2, 1),
+                be32(3, 0),
+                be32(4, 1),
+                be32(7, 0)
+            ])
+            .decoded
+        );
+        assert!(
+            !project(vec![
+                be32(1, 1),
+                be32(2, 1),
+                be32(3, 1),
+                be32(4, 0),
+                be32(7, 0)
+            ])
+            .decoded
+        );
+        assert!(
+            !project(vec![
+                be32(1, 1),
+                be32(2, 1),
+                be32(3, 1),
+                be32(4, 1),
+                be32(7, 99)
+            ])
+            .decoded
+        );
+
+        let mut duplicate = jenkins();
+        duplicate.push(be32(4, 10));
+        assert!(!project(duplicate).decoded);
+
+        let mut unknown = jenkins();
+        unknown.push(DefaultNla::new(99, vec![0xaa]));
+        assert!(!project(unknown).decoded);
+
+        let unexpected = project(vec![be32(1, 1), be32(2, 1), be32(4, 1), be32(7, 1)]);
+        assert!(!unexpected.decoded);
+        assert!(!unexpected.attributes[0].recognized);
+
+        let mut malformed = jenkins();
+        malformed[0] = DefaultNla::new(1, 1_u32.to_be_bytes().to_vec());
+        assert!(!project(malformed).decoded);
     }
 
     #[test]

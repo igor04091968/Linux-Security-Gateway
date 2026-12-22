@@ -75,6 +75,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.32 добавляет ограниченную структурную проекцию `numgen` по Linux v6.12 `nft_numgen.c` и UAPI. Отображаются режим `incremental`/`random`, destination register, modulus и offset; проверяются BE32 encoding, полный набор dump-полей, допустимый register, modulus > 0 и отсутствие переполнения `offset + modulus - 1`. Значения генератора и семантика правила не вычисляются. Подробности: [FR-02 numgen report](FR02_NUMGEN_IMPLEMENTATION.md).
 
+Версия 0.3.33 добавляет bounded structural projection nftables `hash` для Jenkins и symmetric modes по Linux v6.12 `nft_hash.c` и UAPI. Jenkins требует source register и data length, допускает отсутствующий autogen seed и нулевой offset; symmetric mode не принимает Jenkins-only поля. Проверяются mode-dependent атрибуты, register windows, размеры, modulus и переполнение. Хэширование или обработка packet data не выполняется. См. [FR-02 hash report](FR02_HASH_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh

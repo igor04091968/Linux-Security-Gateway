@@ -718,7 +718,7 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'payload', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder', 'exthdr', 'rt', 'numgen'],
+        expressions: ['meta', 'cmp', 'payload', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder', 'exthdr', 'rt', 'numgen', 'hash'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
@@ -817,6 +817,11 @@ try {
             { kind: 32769, field: 'destination_register', value: 'Reg32_00 (8)', recognized: true },
             { kind: 32772, field: 'offset', value: '100', recognized: true },
             { kind: 32770, field: 'modulus', value: '32', recognized: true },
+          ] },
+          { name: 'hash', decoded: true, attributes: [
+            { kind: 32770, field: 'destination_register', value: 'Reg1 (1)', recognized: true },
+            { kind: 32772, field: 'modulus', value: '256', recognized: true },
+            { kind: 32775, field: 'hash_type', value: 'symmetric (1)', recognized: true },
           ] },
         ],
         attributes: [],
@@ -1046,6 +1051,7 @@ try {
   await page.getByText('exthdr(destination_register=Reg1 (1); header_type=43; offset=0; length=4; flags=0x00000000; operation=ipv6 (0))', { exact: false }).waitFor();
   await page.getByText('rt(destination_register=Reg32_00 (8); key=nexthop6 (2))', { exact: false }).waitFor();
   await page.getByText('numgen(mode=incremental (0); destination_register=Reg32_00 (8); offset=100; modulus=32)', { exact: false }).waitFor();
+  await page.getByText('hash(destination_register=Reg1 (1); modulus=256; hash_type=symmetric (1))', { exact: false }).waitFor();
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
@@ -1074,6 +1080,7 @@ try {
   await take(page, 'nftables-exthdr-synthetic-1440x900.png');
   await take(page, 'nftables-rt-synthetic-1440x900.png');
   await take(page, 'nftables-numgen-synthetic-1440x900.png');
+  await take(page, 'nftables-hash-synthetic-1440x900.png');
   await take(page, 'nftables-payload-synthetic-1440x900.png');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
@@ -1151,6 +1158,7 @@ try {
   await take(page, 'nftables-exthdr-synthetic-390x844.png');
   await take(page, 'nftables-rt-synthetic-390x844.png');
   await take(page, 'nftables-numgen-synthetic-390x844.png');
+  await take(page, 'nftables-hash-synthetic-390x844.png');
   await take(page, 'nftables-payload-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
