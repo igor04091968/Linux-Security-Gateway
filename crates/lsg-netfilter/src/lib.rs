@@ -817,6 +817,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("rt", "rt") => {
                 projection_complete &= project_rt_expression(values, &mut attributes);
             }
+            ("numgen", "numgen") => {
+                projection_complete &= project_numgen_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2442,6 +2445,97 @@ fn project_rt_expression(
     complete &= fits;
     if !fits {
         mark_expression_attribute_unrecognized(output, DREG);
+    }
+    complete
+}
+
+fn project_numgen_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_ng_dump emits DREG, MODULUS, TYPE and OFFSET as BE32.
+    // This is configuration metadata; it does not evaluate generated values.
+    const DREG: u16 = 1;
+    const MODULUS: u16 = 2;
+    const TYPE: u16 = 3;
+    const OFFSET: u16 = 4;
+    const TYPE_INCREMENTAL: u32 = 0;
+    const TYPE_RANDOM: u32 = 1;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 5];
+    let mut register = None;
+    let mut modulus = None;
+    let mut offset = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (DREG..=OFFSET).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            DREG => {
+                register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "destination_register",
+                    register.map(format_register),
+                    register.is_some_and(payload_register_id_supported),
+                )
+            }
+            MODULUS => {
+                modulus = read_nla_be_u32(value);
+                (
+                    "modulus",
+                    modulus.map(|number| number.to_string()),
+                    modulus.is_some_and(|number| number != 0),
+                )
+            }
+            TYPE => {
+                let kind_value = read_nla_be_u32(value);
+                let text = kind_value.map(|number| match number {
+                    TYPE_INCREMENTAL => "incremental (0)".to_owned(),
+                    TYPE_RANDOM => "random (1)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "mode",
+                    text,
+                    kind_value.is_some_and(|number| number <= TYPE_RANDOM),
+                )
+            }
+            OFFSET => {
+                offset = read_nla_be_u32(value);
+                (
+                    "offset",
+                    offset.map(|number| number.to_string()),
+                    offset.is_some(),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[DREG as usize]
+        && seen[MODULUS as usize]
+        && seen[TYPE as usize]
+        && seen[OFFSET as usize];
+    complete &= register.is_some_and(payload_register_id_supported);
+    if let (Some(modulus), Some(offset)) = (modulus, offset) {
+        let range_fits = modulus != 0 && offset.checked_add(modulus - 1).is_some();
+        complete &= range_fits;
+        if !range_fits {
+            mark_expression_attribute_unrecognized(output, OFFSET);
+        }
+    } else {
+        complete = false;
     }
     complete
 }
@@ -4622,6 +4716,78 @@ mod tests {
         assert_eq!(
             unknown_key.attributes[1].value.as_deref(),
             Some("unknown (99)")
+        );
+    }
+
+    #[test]
+    fn numgen_expression_projects_dump_fields_and_checks_u32_range() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        for (mode, name) in [(0, "incremental (0)"), (1, "random (1)")] {
+            let projection = project_expression(
+                "numgen".into(),
+                &Expressions::Other {
+                    expression_type: "numgen".into(),
+                    // Keep a non-kernel fixture order to verify source-order preservation.
+                    attributes: vec![be32(3, mode), be32(1, 23), be32(4, 10), be32(2, 5)],
+                },
+            );
+            assert!(projection.decoded, "{projection:?}");
+            assert_eq!(projection.attributes[0].field, "mode");
+            assert_eq!(projection.attributes[0].value.as_deref(), Some(name));
+            assert_eq!(projection.attributes[1].field, "destination_register");
+            assert_eq!(projection.attributes[2].field, "offset");
+            assert_eq!(projection.attributes[3].field, "modulus");
+        }
+
+        let overflow = project_expression(
+            "numgen".into(),
+            &Expressions::Other {
+                expression_type: "numgen".into(),
+                attributes: vec![be32(1, 1), be32(2, 2), be32(3, 0), be32(4, u32::MAX)],
+            },
+        );
+        assert!(!overflow.decoded);
+        assert!(!overflow.attributes[3].recognized);
+    }
+
+    #[test]
+    fn numgen_expression_rejects_missing_zero_unknown_duplicate_and_malformed_fields() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "numgen".into(),
+                &Expressions::Other {
+                    expression_type: "numgen".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid = || vec![be32(1, 1), be32(2, 5), be32(3, 1), be32(4, 0)];
+
+        assert!(!project(valid()[..3].to_vec()).decoded);
+        assert!(!project(vec![be32(1, 1), be32(2, 0), be32(3, 1), be32(4, 0)]).decoded);
+        assert!(!project(vec![be32(1, 1), be32(2, 1), be32(3, 2), be32(4, 0)]).decoded);
+
+        let mut duplicate = valid();
+        duplicate.push(be32(2, 7));
+        assert!(!project(duplicate).decoded);
+
+        let mut unknown = valid();
+        unknown.push(DefaultNla::new(99, vec![0xaa]));
+        assert!(!project(unknown).decoded);
+
+        assert!(
+            !project(vec![
+                DefaultNla::new(1, 1_u32.to_be_bytes().to_vec()),
+                be32(2, 5),
+                be32(3, 1),
+                be32(4, 0),
+            ])
+            .decoded
         );
     }
 

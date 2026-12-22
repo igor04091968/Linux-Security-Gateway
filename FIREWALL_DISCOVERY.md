@@ -73,6 +73,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.31 добавляет ограниченную структурную проекцию nftables `rt` для Linux v6.12 keys `classid`, `nexthop4`, `nexthop6`, `tcpmss` и `xfrm`. Проверяются BE32 `KEY`/`DREG`, дубликаты, обязательность полей, неизвестные NLA и длина результата относительно register window. Содержимое регистров и фактический маршрут не вычисляются. Fixtures, browser tests и CI прошли; локальные live reads и native oracle вернули `PermissionDenied`, поэтому runtime projection не подтверждена. См. [FR-02 rt report](FR02_RT_IMPLEMENTATION.md).
 
+Версия 0.3.32 добавляет ограниченную структурную проекцию `numgen` по Linux v6.12 `nft_numgen.c` и UAPI. Отображаются режим `incremental`/`random`, destination register, modulus и offset; проверяются BE32 encoding, полный набор dump-полей, допустимый register, modulus > 0 и отсутствие переполнения `offset + modulus - 1`. Значения генератора и семантика правила не вычисляются. Подробности: [FR-02 numgen report](FR02_NUMGEN_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh
