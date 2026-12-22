@@ -14,7 +14,7 @@ Both modes preserve NLA order and report the destination register, modulus, opti
 - Audit found no known vulnerable dependencies and retained the allowed warning for unmaintained transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
 - Ten local read-only nftables API attempts returned `PermissionDenied`; the independent native oracle also returned `PermissionDenied`. Ten conntrack API reads returned `PermissionDenied`, with the independent conntrack oracle unavailable. This does not confirm live `hash` projection.
 - Browser screenshots show only synthetic DEMO data: [`1440×900`](docs/evidence/nftables-hash-synthetic-1440x900.png) and [`390×844`](docs/evidence/nftables-hash-synthetic-390x844.png). Both were inspected after capture.
-- CI package validation passed from the working tree. Clean-source package/SBOM hashes will be recorded separately after committing the docs.
+- Clean-source Ubuntu 24.04 amd64 DEB/SBOM were assembled from documentation commit `4f0136215dbe3a66a7c47aadb71c173c04ac9321`; the manifest records `source_tree_dirty=false`. DEB SHA-256: `edfd8a9be681557d51cd792e7908be16763d2a7b3e470abfca38f12afecd9e0c`; SPDX SBOM SHA-256: `b68f11d1117fc43c8fbcdad33f20fd148e0667ed98c1675ac7b251faacca0a4c`. All `SHA256SUMS` entries and package metadata verified. The package is unsigned and uninstalled.
 
 ## Limits
 

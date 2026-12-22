@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.33 clean-source DEB/SBOM assembly pending from final documentation commit.|Focused tests pass; clean-source packaging pending; package will remain unsigned and uninstalled|
+|Ubuntu 24.04, amd64, local developer account|0.3.33 clean-source DEB/SBOM from `4f0136215dbe3a66a7c47aadb71c173c04ac9321`; manifest confirms `source_tree_dirty=false`; DEB SHA-256 `edfd8a9be681557d51cd792e7908be16763d2a7b3e470abfca38f12afecd9e0c`; SPDX SBOM SHA-256 `b68f11d1117fc43c8fbcdad33f20fd148e0667ed98c1675ac7b251faacca0a4c`; `SHA256SUMS` and DEB metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `hash` projection|0.3.33 full CI PASS; synthetic screenshots use demo data at `docs/evidence/nftables-hash-synthetic-*`|
