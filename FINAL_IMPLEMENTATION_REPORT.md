@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.33
+**Latest implementation version:** 0.3.34
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-Version 0.3.33 adds bounded Linux v6.12-checked nftables `hash` projection. Full `scripts/ci.sh` passed with 186 Rust tests, fmt, strict native/WASM Clippy, release/WASM, dependency boundaries, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack API reads returned `PermissionDenied`; successful live reads remain unverified. Audit found no known vulnerabilities and retained one warning for unmaintained `paste 1.0.15` (`RUSTSEC-2024-0436`). A clean-source Ubuntu 24.04 amd64 package was built from `4f0136215dbe3a66a7c47aadb71c173c04ac9321`, with `source_tree_dirty=false`; DEB SHA-256 `edfd8a9be681557d51cd792e7908be16763d2a7b3e470abfca38f12afecd9e0`, SPDX SBOM SHA-256 `b68f11d1117fc43c8fbcdad33f20fd148e0667ed98c1675ac7b251faacca0a4c`, and `SHA256SUMS` verified. Package is unsigned and uninstalled. FR-02 and the overall release remain PARTIAL. See [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
+Version 0.3.34 adds bounded Linux v6.12-checked nftables `synproxy` projection. Full `scripts/ci.sh` passed with 188 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection remains NOT TESTED. Clean-source packaging is pending. FR-02 and the overall release remain PARTIAL. See [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -26,6 +26,10 @@ Baseline: `40c8550742bbec64ddb5545831ee7759b0a0ffb1`. Implementation commit: `42
 ## Version 0.3.33 increment
 
 Baseline: `8e4897b74573de2f3840ae8543fd8a3d16e9bb7f`. Implementation commit: `6acf90c83e1f9aad0c6b5ce3024e91a55e60e1cc`; reporting commit: `4f0136215dbe3a66a7c47aadb71c173c04ac9321`. Adds bounded projection for nftables `hash` dump fields, verified against Linux v6.12 source and UAPI. Jenkins and symmetric modes have conditional required/forbidden attributes; source and destination register windows, optional seed/offset, modulus and arithmetic range are handled without calculating a hash. Full CI passed with 186 tests; ten read-only nftables requests and the native oracle returned `PermissionDenied`, so live projection is NOT TESTED. Clean-source package manifest records `source_tree_dirty=false`; DEB SHA-256 `edfd8a9be681557d51cd792e7908be16763d2a7b3e470abfca38f12afecd9e0c`; SPDX SBOM SHA-256 `b68f11d1117fc43c8fbcdad33f20fd148e0667ed98c1675ac7b251faacca0a4c`. Checksums and package metadata passed. Package unsigned and uninstalled. See [the increment report](FR02_HASH_IMPLEMENTATION.md). FR-02 and release remain PARTIAL.
+
+## Version 0.3.34 increment
+
+Baseline: `4c2a3a88048e2cc416347b95611361acc38b9e04`. Implementation commit: `47e78b4b39cca157588669d09dc4e455f201baee`. Adds a bounded `synproxy` projection for Linux v6.12 dump fields MSS, WSCALE and FLAGS. Offline tests verify widths, network-order markers, ordering, required fields, option mask and malformed/duplicate/unknown attributes. Full `scripts/ci.sh` passed with 188 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection is NOT TESTED. Clean-source package validation will be recorded after building from the documentation commit. See [the increment report](FR02_SYNPROXY_IMPLEMENTATION.md).
 
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 

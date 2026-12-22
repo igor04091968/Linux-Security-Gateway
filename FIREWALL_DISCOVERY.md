@@ -77,6 +77,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.33 добавляет bounded structural projection nftables `hash` для Jenkins и symmetric modes по Linux v6.12 `nft_hash.c` и UAPI. Jenkins требует source register и data length, допускает отсутствующий autogen seed и нулевой offset; symmetric mode не принимает Jenkins-only поля. Проверяются mode-dependent атрибуты, register windows, размеры, modulus и переполнение. Хэширование или обработка packet data не выполняется. См. [FR-02 hash report](FR02_HASH_IMPLEMENTATION.md).
 
+Версия 0.3.34 добавляет bounded structural projection nftables `synproxy` по Linux v6.12: BE16 MSS, U8 window scale и BE32 flags. Все dump-поля обязательны; unknown bits за пределами `MSS`, `WSCALE`, `SACK_PERM` и `TIMESTAMP` оставляют projection неполной. Данные описывают параметры ruleset, не runtime обработку пакетов. См. [FR-02 synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh
