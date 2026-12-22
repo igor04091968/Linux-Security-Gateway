@@ -81,6 +81,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.35 добавляет bounded structural projection `tproxy` по Linux v6.12. Target family и optional address/port register IDs читаются как BE32; поддерживаются `unspec`, IPv4 и IPv6. Проверяются обязательная комбинация family/registers, запрет address register для `unspec` и 4/16/2-byte register windows. Значения registers, enclosing rule family и hook semantics не вычисляются. См. [FR-02 tproxy report](FR02_TPROXY_IMPLEMENTATION.md).
 
+Версия 0.3.36 добавляет bounded projection nftables `socket` по Linux v6.12 для `transparent`, `mark`, `wildcard` и `cgroupv2`. KEY, DREG и cgroupv2 LEVEL проверяются как BE32; размеры register окна составляют 1/4/1/8 байт соответственно, `LEVEL` обязателен только для cgroupv2 и ограничен 255. Значение socket и ограничения enclosing chain не оцениваются. См. [FR-02 socket report](FR02_SOCKET_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh

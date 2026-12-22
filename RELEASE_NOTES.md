@@ -1,3 +1,7 @@
+# LSG 0.3.36 — nftables `socket` projection
+
+Adds bounded read-only projection for nftables socket keys `transparent`, `mark`, `wildcard` and `cgroupv2`. It validates BE32 fields, key-specific register widths, cgroup-v2 level, required/forbidden fields, duplicates and unknown attributes. It does not inspect socket values. Full CI passed with 192 Rust tests; live Netfilter reads returned `PermissionDenied`, so FR-02 remains PARTIAL.
+
 # LSG 0.3.35 — nftables `tproxy` projection
 
 Adds bounded read-only projection for the `tproxy` target family and optional address/port register IDs. It validates family values, BE32 encoding, required combinations, duplicates, unknown attributes and register bounds. It does not evaluate register values or apply rules. Full CI passed with 190 Rust tests; live Netfilter reads returned `PermissionDenied`, so FR-02 remains PARTIAL.
