@@ -829,6 +829,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("tproxy", "tproxy") => {
                 projection_complete &= project_tproxy_expression(values, &mut attributes);
             }
+            ("socket", "socket") => {
+                projection_complete &= project_socket_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2882,6 +2885,103 @@ fn project_tproxy_expression(
     if port_register.is_some_and(|register| !payload_register_fits(register, 2)) {
         complete = false;
         mark_expression_attribute_unrecognized(output, REG_PORT);
+    }
+
+    complete
+}
+
+fn project_socket_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_socket_dump emits KEY, DREG and CGROUPV2 LEVEL as BE32.
+    // The destination register is described, not evaluated.
+    const KEY: u16 = 1;
+    const DREG: u16 = 2;
+    const LEVEL: u16 = 3;
+    const SOCKET_TRANSPARENT: u32 = 0;
+    const SOCKET_MARK: u32 = 1;
+    const SOCKET_WILDCARD: u32 = 2;
+    const SOCKET_CGROUPV2: u32 = 3;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 4];
+    let mut key = None;
+    let mut destination = None;
+    let mut level = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (KEY..=LEVEL).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            KEY => {
+                key = read_nla_be_u32(value);
+                let text = key.map(|number| match number {
+                    SOCKET_TRANSPARENT => "transparent (0)".to_owned(),
+                    SOCKET_MARK => "mark (1)".to_owned(),
+                    SOCKET_WILDCARD => "wildcard (2)".to_owned(),
+                    SOCKET_CGROUPV2 => "cgroupv2 (3)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "key",
+                    text,
+                    key.is_some_and(|number| number <= SOCKET_CGROUPV2),
+                )
+            }
+            DREG => {
+                destination = read_nla_be_u32(value).map(Register::from);
+                (
+                    "destination_register",
+                    destination.map(format_register),
+                    destination.is_some_and(payload_register_id_supported),
+                )
+            }
+            LEVEL => {
+                level = read_nla_be_u32(value);
+                (
+                    "cgroupv2_level",
+                    level.map(|number| number.to_string()),
+                    level.is_some_and(|number| number <= u8::MAX as u32),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[KEY as usize] && seen[DREG as usize];
+    let expected_register_len = match key {
+        Some(SOCKET_TRANSPARENT | SOCKET_WILDCARD) => Some(1),
+        Some(SOCKET_MARK) => Some(4),
+        Some(SOCKET_CGROUPV2) => Some(8),
+        _ => None,
+    };
+    if !expected_register_len
+        .is_some_and(|len| destination.is_some_and(|register| payload_register_fits(register, len)))
+    {
+        complete = false;
+        if seen[DREG as usize] {
+            mark_expression_attribute_unrecognized(output, DREG);
+        }
+    }
+
+    let is_cgroupv2 = key == Some(SOCKET_CGROUPV2);
+    if is_cgroupv2 != seen[LEVEL as usize] || (is_cgroupv2 && level.is_none()) {
+        complete = false;
+        if seen[LEVEL as usize] {
+            mark_expression_attribute_unrecognized(output, LEVEL);
+        }
     }
 
     complete
@@ -5436,6 +5536,86 @@ mod tests {
         let invalid_port_window = project(vec![be32(1, 2), be32(2, 8), be32(3, 24)]);
         assert!(!invalid_port_window.decoded);
         assert!(!invalid_port_window.attributes[2].recognized);
+    }
+
+    #[test]
+    fn socket_expression_projects_supported_keys_and_cgroup_level() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "socket".into(),
+                &Expressions::Other {
+                    expression_type: "socket".into(),
+                    attributes,
+                },
+            )
+        };
+
+        for (key, register, name) in [
+            (0, 23, "transparent (0)"),
+            (1, 23, "mark (1)"),
+            (2, 8, "wildcard (2)"),
+        ] {
+            let projection = project(vec![be32(1, key), be32(2, register)]);
+            assert!(projection.decoded, "{projection:?}");
+            assert_eq!(projection.attributes[0].value.as_deref(), Some(name));
+            assert_eq!(projection.attributes[1].field, "destination_register");
+        }
+
+        let cgroupv2 = project(vec![be32(1, 3), be32(2, 22), be32(3, 255)]);
+        assert!(cgroupv2.decoded, "{cgroupv2:?}");
+        assert_eq!(
+            cgroupv2.attributes[0].value.as_deref(),
+            Some("cgroupv2 (3)")
+        );
+        assert_eq!(cgroupv2.attributes[2].field, "cgroupv2_level");
+        assert_eq!(cgroupv2.attributes[2].value.as_deref(), Some("255"));
+    }
+
+    #[test]
+    fn socket_expression_rejects_incompatible_keys_levels_and_registers() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "socket".into(),
+                &Expressions::Other {
+                    expression_type: "socket".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid = || vec![be32(1, 1), be32(2, 8)];
+
+        assert!(!project(vec![be32(1, 1)]).decoded);
+        assert!(!project(vec![be32(2, 8)]).decoded);
+        assert!(!project(vec![be32(1, 99), be32(2, 8)]).decoded);
+        assert!(!project(vec![be32(1, 3), be32(2, 8)]).decoded);
+        assert!(!project(vec![be32(1, 1), be32(2, 8), be32(3, 1)]).decoded);
+        assert!(!project(vec![be32(1, 3), be32(2, 8), be32(3, 256)]).decoded);
+
+        let bad_cgroup_register = project(vec![be32(1, 3), be32(2, 23), be32(3, 0)]);
+        assert!(!bad_cgroup_register.decoded);
+        assert!(!bad_cgroup_register.attributes[1].recognized);
+
+        let mut duplicate = valid();
+        duplicate.push(be32(1, 1));
+        assert!(!project(duplicate).decoded);
+
+        let mut unknown = valid();
+        unknown.push(DefaultNla::new(99, vec![0xaa]));
+        assert!(!project(unknown).decoded);
+
+        let mut bad_byteorder = valid();
+        bad_byteorder[0] = DefaultNla::new(1, 1_u32.to_be_bytes().to_vec());
+        assert!(!project(bad_byteorder).decoded);
+
+        let mut malformed_width = valid();
+        malformed_width[1] = DefaultNla::new(2 | NLA_F_NET_BYTEORDER, vec![0, 1]);
+        assert!(!project(malformed_width).decoded);
     }
 
     #[test]
