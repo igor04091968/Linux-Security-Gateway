@@ -835,6 +835,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("dup", "dup") => {
                 projection_complete &= project_dup_expression(values, &mut attributes);
             }
+            ("fwd", "fwd") => {
+                projection_complete &= project_fwd_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -3045,6 +3048,106 @@ fn project_dup_expression(
     }
 
     complete &= seen[SREG_ADDR as usize] || seen[SREG_DEV as usize];
+    complete
+}
+
+fn project_fwd_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 dumps FWD source-register IDs and NFPROTO as BE32. A
+    // device-only record selects netdev forwarding; neighbor forwarding uses
+    // the device, address and IPv4/IPv6 protocol together.
+    const SREG_DEV: u16 = 1;
+    const SREG_ADDR: u16 = 2;
+    const NFPROTO: u16 = 3;
+    const NFPROTO_IPV4: u32 = 2;
+    const NFPROTO_IPV6: u32 = 10;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 4];
+    let mut device_register = None;
+    let mut address_register = None;
+    let mut protocol = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (SREG_DEV..=NFPROTO).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            SREG_DEV => {
+                device_register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "device_register",
+                    device_register.map(format_register),
+                    device_register.is_some_and(|register| payload_register_fits(register, 4)),
+                )
+            }
+            SREG_ADDR => {
+                address_register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "address_register",
+                    address_register.map(format_register),
+                    address_register.is_some_and(payload_register_id_supported),
+                )
+            }
+            NFPROTO => {
+                protocol = read_nla_be_u32(value);
+                let text = protocol.map(|number| match number {
+                    NFPROTO_IPV4 => "ipv4 (2)".to_owned(),
+                    NFPROTO_IPV6 => "ipv6 (10)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "family",
+                    text,
+                    protocol.is_some_and(|number| matches!(number, NFPROTO_IPV4 | NFPROTO_IPV6)),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[SREG_DEV as usize] && device_register.is_some();
+    if seen[SREG_ADDR as usize] || seen[NFPROTO as usize] {
+        complete &= seen[SREG_ADDR as usize]
+            && address_register.is_some()
+            && seen[NFPROTO as usize]
+            && protocol.is_some()
+            && seen[SREG_DEV as usize];
+
+        let address_len = match protocol {
+            Some(NFPROTO_IPV4) => Some(4),
+            Some(NFPROTO_IPV6) => Some(16),
+            _ => None,
+        };
+        if address_register.is_some_and(|register| {
+            !address_len.is_some_and(|length| payload_register_fits(register, length))
+        }) {
+            complete = false;
+            mark_expression_attribute_unrecognized(output, SREG_ADDR);
+        }
+        if !seen[SREG_ADDR as usize] && seen[NFPROTO as usize] {
+            complete = false;
+            mark_expression_attribute_unrecognized(output, NFPROTO);
+        }
+        if seen[SREG_ADDR as usize] && !seen[NFPROTO as usize] {
+            complete = false;
+            mark_expression_attribute_unrecognized(output, SREG_ADDR);
+        }
+    }
+
     complete
 }
 
@@ -5746,6 +5849,74 @@ mod tests {
         let device_register_invalid = project(vec![be32(2, 24)]);
         assert!(!device_register_invalid.decoded);
         assert!(!device_register_invalid.attributes[0].recognized);
+    }
+
+    #[test]
+    fn fwd_expression_projects_netdev_and_ipv4_ipv6_neighbor_registers() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "fwd".into(),
+                &Expressions::Other {
+                    expression_type: "fwd".into(),
+                    attributes,
+                },
+            )
+        };
+
+        let netdev = project(vec![be32(1, 12)]);
+        assert!(netdev.decoded, "{netdev:?}");
+        assert_eq!(netdev.attributes[0].field, "device_register");
+
+        let ipv4 = project(vec![be32(1, 12), be32(2, 8), be32(3, 2)]);
+        assert!(ipv4.decoded, "{ipv4:?}");
+        assert_eq!(ipv4.attributes[2].value.as_deref(), Some("ipv4 (2)"));
+
+        let ipv6 = project(vec![be32(2, 8), be32(3, 10), be32(1, 12)]);
+        assert!(ipv6.decoded, "{ipv6:?}");
+        assert_eq!(ipv6.attributes[1].value.as_deref(), Some("ipv6 (10)"));
+        assert_eq!(ipv6.attributes[0].field, "address_register");
+    }
+
+    #[test]
+    fn fwd_expression_rejects_incomplete_duplicate_unknown_and_malformed_modes() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "fwd".into(),
+                &Expressions::Other {
+                    expression_type: "fwd".into(),
+                    attributes,
+                },
+            )
+        };
+
+        assert!(!project(vec![]).decoded);
+        assert!(!project(vec![be32(2, 8), be32(3, 2)]).decoded);
+        assert!(!project(vec![be32(1, 12), be32(2, 8)]).decoded);
+        assert!(!project(vec![be32(1, 12), be32(3, 2)]).decoded);
+        assert!(!project(vec![be32(1, 12), be32(2, 8), be32(3, 7)]).decoded);
+        assert!(!project(vec![be32(1, 12), be32(2, 21), be32(3, 10)]).decoded);
+        assert!(!project(vec![be32(1, 24)]).decoded);
+
+        let duplicate = project(vec![be32(1, 12), be32(1, 16)]);
+        assert!(!duplicate.decoded);
+        assert!(!duplicate.attributes[1].recognized);
+
+        let unknown = project(vec![be32(1, 12), DefaultNla::new(99, vec![0xaa])]);
+        assert!(!unknown.decoded);
+
+        let mut wrong_order = vec![be32(1, 12)];
+        wrong_order[0] = DefaultNla::new(1, 12_u32.to_be_bytes().to_vec());
+        assert!(!project(wrong_order).decoded);
+
+        let mut malformed_width = vec![be32(1, 12)];
+        malformed_width[0] = DefaultNla::new(1 | NLA_F_NET_BYTEORDER, vec![0, 12]);
+        assert!(!project(malformed_width).decoded);
     }
 
     #[test]

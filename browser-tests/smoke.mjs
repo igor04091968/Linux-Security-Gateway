@@ -718,7 +718,7 @@ try {
         chain: 'input',
         name: null,
         handle: '9007199254740993',
-        expressions: ['meta', 'cmp', 'payload', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder', 'exthdr', 'rt', 'numgen', 'hash', 'synproxy', 'tproxy', 'socket', 'dup'],
+        expressions: ['meta', 'cmp', 'payload', 'nat', 'counter', 'immediate', 'reject', 'log', 'queue', 'ct', 'objref', 'fib', 'limit', 'quota', 'masq', 'redir', 'byteorder', 'exthdr', 'rt', 'numgen', 'hash', 'synproxy', 'tproxy', 'socket', 'dup', 'fwd'],
         expression_details: [
           { name: 'meta', decoded: true, attributes: [{ kind: 2, field: 'key', value: 'Iifname', recognized: true }] },
           { name: 'cmp', decoded: false, attributes: [{ kind: 3, field: 'data', value: 'hex:fixture', recognized: false }] },
@@ -840,6 +840,11 @@ try {
           { name: 'dup', decoded: true, attributes: [
             { kind: 16385, field: 'address_register', value: 'Reg32_00 (8)', recognized: true },
             { kind: 16386, field: 'device_register', value: 'Reg32_04 (12)', recognized: true },
+          ] },
+          { name: 'fwd', decoded: true, attributes: [
+            { kind: 16385, field: 'device_register', value: 'Reg32_04 (12)', recognized: true },
+            { kind: 16386, field: 'address_register', value: 'Reg32_00 (8)', recognized: true },
+            { kind: 16387, field: 'family', value: 'ipv6 (10)', recognized: true },
           ] },
         ],
         attributes: [],
@@ -1074,6 +1079,7 @@ try {
   await page.getByText('tproxy(family=ipv6 (10); address_register=Reg32_00 (8); port_register=Reg32_04 (12))', { exact: false }).waitFor();
   await page.getByText('socket(key=mark (1); destination_register=Reg32_00 (8))', { exact: false }).waitFor();
   await page.getByText('dup(address_register=Reg32_00 (8); device_register=Reg32_04 (12))', { exact: false }).waitFor();
+  await page.getByText('fwd(device_register=Reg32_04 (12); address_register=Reg32_00 (8); family=ipv6 (10))', { exact: false }).waitFor();
   await page.getByText('hook_device=edge-fixture', { exact: false }).waitFor();
   await page.getByText('chain_bytes=4294967297', { exact: false }).waitFor();
   await page.getByText('hook_priority=-50', { exact: false }).waitFor();
@@ -1107,6 +1113,7 @@ try {
   await take(page, 'nftables-tproxy-synthetic-1440x900.png');
   await take(page, 'nftables-socket-synthetic-1440x900.png');
   await take(page, 'nftables-dup-synthetic-1440x900.png');
+  await take(page, 'nftables-fwd-synthetic-1440x900.png');
   await take(page, 'nftables-payload-synthetic-1440x900.png');
   await take(page, 'nftables-expression-synthetic-1440x900.png');
   await take(page, 'nftables-flowtable-synthetic-1440x900.png');
@@ -1189,6 +1196,7 @@ try {
   await take(page, 'nftables-tproxy-synthetic-390x844.png');
   await take(page, 'nftables-socket-synthetic-390x844.png');
   await take(page, 'nftables-dup-synthetic-390x844.png');
+  await take(page, 'nftables-fwd-synthetic-390x844.png');
   await take(page, 'nftables-payload-synthetic-390x844.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.unroute('**/api/v1/firewall/discovery*');
