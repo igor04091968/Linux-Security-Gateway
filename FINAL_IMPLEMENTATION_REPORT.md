@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.32
+**Latest implementation version:** 0.3.33
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-Version 0.3.32 adds bounded Linux v6.12-checked nftables `numgen` projection. Full `scripts/ci.sh` passed with 184 Rust tests, fmt, strict native/WASM Clippy, release/WASM, dependency boundaries, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack API cycles returned `PermissionDenied`; successful live reads remain unverified. `cargo audit` reported no known vulnerabilities and retained one allowed warning for unmaintained transitive `paste 1.0.15` (RUSTSEC-2024-0436). Public scanner evidence is from 0.3.29: Dependabot fixed the rpassword advisory, Secret Scanning found zero alerts, and CodeQL had 37 test-oriented findings open. FR-02 and the overall release remain PARTIAL. See [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
+Version 0.3.33 adds bounded Linux v6.12-checked nftables `hash` projection. Full `scripts/ci.sh` passed with 186 Rust tests, fmt, strict native/WASM Clippy, release/WASM, dependency boundaries, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack API reads returned `PermissionDenied`; successful live reads remain unverified. Audit found no known vulnerabilities and retained one warning for unmaintained `paste 1.0.15` (`RUSTSEC-2024-0436`). Clean-source package validation is pending. FR-02 and the overall release remain PARTIAL. See [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -22,6 +22,10 @@ Baseline: `b091e76e73a4d4209c26b3bb316de6c8c10a5c4d`. Implementation commit: `de
 ## Version 0.3.32 increment
 
 Baseline: `40c8550742bbec64ddb5545831ee7759b0a0ffb1`. Implementation commit: `42f8c486f74d02c5ca9ba71fa52d4d98acdcc872`; reporting commit: `24daea5bd4561f7e94efd8dde75b2e84339666aa`. Adds bounded projection for nftables `numgen` dump metadata, verified against Linux v6.12 source and UAPI. The projection checks the four BE32 dump fields, mode, destination register, nonzero modulus and arithmetic range; it does not generate values or evaluate the rule. Full CI passed with 184 tests. Ten nftables reads and the native oracle returned `PermissionDenied`, so successful live projection is NOT TESTED. The clean-source package manifest records `source_tree_dirty=false`; DEB SHA-256 `c0809b6eb4cff29886d53df892408ae519bd2e05ea6177541bedac3b3478d9e0`, SPDX SBOM SHA-256 `52c23b7c8670efd008c09ed59c55ac91b0a72ccdffbbb2d2081df6607bd25076`; checksums and DEB metadata passed. Package unsigned and uninstalled. See [the increment report](FR02_NUMGEN_IMPLEMENTATION.md). FR-02 and the release remain PARTIAL.
+
+## Version 0.3.33 increment
+
+Baseline: `8e4897b74573de2f3840ae8543fd8a3d16e9bb7f`. Implementation commit: `6acf90c83e1f9aad0c6b5ce3024e91a55e60e1cc`. Adds bounded projection for nftables `hash` dump fields, verified against Linux v6.12 source and UAPI. Jenkins and symmetric modes have conditional required/forbidden attributes; source and destination register windows, optional seed/offset, modulus and arithmetic range are handled without calculating a hash. Full CI passed with 186 tests; ten read-only nftables requests and the native oracle returned `PermissionDenied`, so live projection is NOT TESTED. Clean-source package evidence will be recorded after the documentation commit. See [the increment report](FR02_HASH_IMPLEMENTATION.md). FR-02 and release remain PARTIAL.
 
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 

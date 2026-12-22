@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.32, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.33, not production acceptance.
 
 ## Verified controls
 
@@ -24,9 +24,10 @@
 - The nftables UI projection was exercised with test-only synthetic API interception in DEMO browser tests; no fallback was added to application code.
 - Version 0.3.29 updates `rpassword` to 7.5.0 for GHSA-2p6r-x3vv-xqm2 and generates the dummy password used for login timing equalization with the OS RNG. GitHub Actions now grants only `contents: read` and installs `ripgrep`, required by the repository validation scripts.
 - The public GitHub CodeQL scan reported hard-coded cryptographic values in fixed test credentials/nonces and zero-initialized buffers that are fully overwritten before use. Manual review found no deployable credentials in these findings; the production dummy-password literal was removed. Detailed scan state is recorded in [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md); alerts remain visible pending a fresh scan of the remediation commit.
-- Local `scripts/ci.sh` passed on 0.3.32 with 184 Rust tests, fmt, strict Clippy, release/WASM, browser, HTTPS, dependency audit and package validation. `cargo audit` reported no known vulnerabilities; the existing unmaintained `paste 1.0.15` warning remains.
+- Local `scripts/ci.sh` passed on 0.3.33 with 186 Rust tests, fmt, strict Clippy, release/WASM, browser, HTTPS, dependency audit and package validation. `cargo audit` reported no known vulnerabilities; the existing unmaintained `paste 1.0.15` warning remains.
 - Version 0.3.31 adds a bounded nftables `rt` expression projection. The five recognized keys and key-dependent result widths are checked; register contents and effective routes are not evaluated. Ten local reads and the native oracle returned `PermissionDenied`, so successful live Netfilter decoding remains unverified.
 - Version 0.3.32 adds a bounded nftables `numgen` projection. It reports configured mode/register/modulus/offset, validates dump fields and overflow, and never evaluates generated values. Full CI passed; local live reads remained `PermissionDenied`. This does not change the read-only Netfilter request allowlist.
+- Version 0.3.33 adds bounded structural projection for Jenkins and symmetric `hash` modes. It preserves the optional/absent seed and zero offset, validates mode-specific fields and register windows, and does not hash packet data. Full CI passed; local live reads remained `PermissionDenied`.
 
 ## Not accepted / NOT TESTED
 
