@@ -832,6 +832,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("socket", "socket") => {
                 projection_complete &= project_socket_expression(values, &mut attributes);
             }
+            ("dup", "dup") => {
+                projection_complete &= project_dup_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2984,6 +2987,64 @@ fn project_socket_expression(
         }
     }
 
+    complete
+}
+
+fn project_dup_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 dumps address/device source registers as BE32. The outer
+    // ruleset family is not passed to this expression projector, so an
+    // address register must fit the largest supported IPv6 address window.
+    const SREG_ADDR: u16 = 1;
+    const SREG_DEV: u16 = 2;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 3];
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (SREG_ADDR..=SREG_DEV).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, register, length) = match kind {
+            SREG_ADDR => (
+                "address_register",
+                read_nla_be_u32(value).map(Register::from),
+                16,
+            ),
+            SREG_DEV => (
+                "device_register",
+                read_nla_be_u32(value).map(Register::from),
+                4,
+            ),
+            _ => {
+                complete &= push_expr_attribute(output, raw_kind, "unknown", None, false);
+                continue;
+            }
+        };
+
+        let valid = register.is_some_and(|register| payload_register_fits(register, length))
+            && !duplicate
+            && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(
+            output,
+            raw_kind,
+            field,
+            register.map(format_register),
+            valid,
+        );
+        complete &= valid;
+    }
+
+    complete &= seen[SREG_ADDR as usize] || seen[SREG_DEV as usize];
     complete
 }
 
@@ -5616,6 +5677,75 @@ mod tests {
         let mut malformed_width = valid();
         malformed_width[1] = DefaultNla::new(2 | NLA_F_NET_BYTEORDER, vec![0, 1]);
         assert!(!project(malformed_width).decoded);
+    }
+
+    #[test]
+    fn dup_expression_projects_address_and_optional_device_registers() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "dup".into(),
+                &Expressions::Other {
+                    expression_type: "dup".into(),
+                    attributes,
+                },
+            )
+        };
+
+        let address_only = project(vec![be32(1, 8)]);
+        assert!(address_only.decoded, "{address_only:?}");
+        assert_eq!(address_only.attributes[0].field, "address_register");
+
+        let address_and_device = project(vec![be32(1, 8), be32(2, 23)]);
+        assert!(address_and_device.decoded, "{address_and_device:?}");
+        assert_eq!(address_and_device.attributes[1].field, "device_register");
+
+        // Netdev family uses only the output-device register. Since the rule
+        // family is not available here, device-only is accepted structurally.
+        let device_only = project(vec![be32(2, 23)]);
+        assert!(device_only.decoded, "{device_only:?}");
+    }
+
+    #[test]
+    fn dup_expression_rejects_missing_duplicate_unknown_and_invalid_registers() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "dup".into(),
+                &Expressions::Other {
+                    expression_type: "dup".into(),
+                    attributes,
+                },
+            )
+        };
+
+        assert!(!project(vec![]).decoded);
+
+        let duplicate = vec![be32(2, 8), be32(2, 12)];
+        assert!(!project(duplicate).decoded);
+
+        let unknown = vec![be32(2, 8), DefaultNla::new(99, vec![0xaa])];
+        assert!(!project(unknown).decoded);
+
+        let mut bad_byteorder = vec![be32(2, 8)];
+        bad_byteorder[0] = DefaultNla::new(2, 8_u32.to_be_bytes().to_vec());
+        assert!(!project(bad_byteorder).decoded);
+
+        let mut malformed_width = vec![be32(2, 8)];
+        malformed_width[0] = DefaultNla::new(2 | NLA_F_NET_BYTEORDER, vec![0, 8]);
+        assert!(!project(malformed_width).decoded);
+
+        let ipv6_window_too_small = project(vec![be32(1, 21)]);
+        assert!(!ipv6_window_too_small.decoded);
+        assert!(!ipv6_window_too_small.attributes[0].recognized);
+
+        let device_register_invalid = project(vec![be32(2, 24)]);
+        assert!(!device_register_invalid.decoded);
+        assert!(!device_register_invalid.attributes[0].recognized);
     }
 
     #[test]
