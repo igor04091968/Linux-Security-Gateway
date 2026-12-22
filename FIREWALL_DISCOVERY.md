@@ -85,6 +85,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.37 добавляет bounded structural projection nftables `dup` для source-register адреса и устройства. Атрибуты BE32, register windows, дубликаты и неизвестные поля проверяются, а сырые сведения остаются в agent-local capture. Доступ к значениям регистров, проверка family/hook контекста и фактическое исполнение правила не входят в projection. См. [FR-02 dup report](FR02_DUP_IMPLEMENTATION.md).
 
+Версия 0.3.38 добавляет bounded projection nftables `fwd` для device-only forwarding и IPv4/IPv6 neighbor forwarding. Для neighbor mode обязательны device/address registers и поддерживаемый NFPROTO; BE32 encoding и register windows валидируются. Family/hook context и packet behavior не вычисляются. См. [FR-02 fwd report](FR02_FWD_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh

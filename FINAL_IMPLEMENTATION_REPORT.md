@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.37
+**Latest implementation version:** 0.3.38
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-Version 0.3.37 adds a bounded nftables `dup` projection. Full `scripts/ci.sh` passed with 194 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`; live projection remains NOT TESTED. A clean-source Ubuntu 24.04 amd64 package from documentation commit `93ed906f57e4cac6cc40c44b99ec06b25eae67b3` records `source_tree_dirty=false`; DEB SHA-256 `66af822d9e8a7bbb2902bded9bf1cfd461456de3845e116ec826b8df2322de48`, SPDX SBOM SHA-256 `f878087598463bc438ac8e5aaa59f394775b0e87887b07e3af8b3fab6eb21b31`; checksums and package metadata verified. Package unsigned and uninstalled. FR-02 and the overall release remain PARTIAL. See [dup report](FR02_DUP_IMPLEMENTATION.md), [socket report](FR02_SOCKET_IMPLEMENTATION.md), [tproxy report](FR02_TPROXY_IMPLEMENTATION.md), [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
+Version 0.3.38 adds a bounded nftables `fwd` projection. Full `scripts/ci.sh` passed with 196 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`; live projection remains NOT TESTED. The clean-source Ubuntu 24.04 amd64 DEB/SBOM is being rebuilt from the documentation commit. Package will remain unsigned and uninstalled. FR-02 and the overall release remain PARTIAL. See [fwd report](FR02_FWD_IMPLEMENTATION.md), [dup report](FR02_DUP_IMPLEMENTATION.md), [socket report](FR02_SOCKET_IMPLEMENTATION.md), [tproxy report](FR02_TPROXY_IMPLEMENTATION.md), [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -42,6 +42,10 @@ Baseline: `f1b8cc85542b49a4cbec93d79c461ea35df0ea9e`. Implementation commit: `0b
 ## Version 0.3.37 increment
 
 Baseline: `8fbb7fca47bd7f59641b4a39f840ec46b8d697ab`. Implementation commit: `243064a7e218cab39911ab15fb8c746d6f65b2ce`; documentation/package-source commit: `93ed906f57e4cac6cc40c44b99ec06b25eae67b3`. Adds bounded Linux v6.12 `dup` expression projection for address and device source-register attributes. It validates BE32 encoding, register windows, duplicates and unknown fields while preserving opaque data. Full CI passed with 194 Rust tests, strict Clippy, release/WASM builds, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack cycles returned `PermissionDenied`; the independent nftables oracle was denied and the conntrack oracle was unavailable. Therefore live projection remains NOT TESTED. The clean-source DEB/SBOM hashes are recorded in the [increment report](FR02_DUP_IMPLEMENTATION.md) and [compatibility matrix](COMPATIBILITY_MATRIX.md). Package is unsigned and uninstalled.
+
+## Version 0.3.38 increment
+
+Baseline: `8add5e2b9b3cb4b928e9a903dd34733a5620a736`. Adds bounded Linux v6.12 `fwd` projection for netdev device-only and IPv4/IPv6 neighbor forwarding. It validates BE32 source registers/protocol, mode-specific required fields, duplicates, unknowns, and family-specific address register windows. It does not evaluate packet values or enclosing chain family/hook constraints. Full CI passed with 196 Rust tests. Ten local Netfilter API reads and the native nft oracle returned `PermissionDenied`; successful live projection is NOT TESTED. Clean-source package hashes and final commits will be recorded in [the increment report](FR02_FWD_IMPLEMENTATION.md) and [compatibility matrix](COMPATIBILITY_MATRIX.md).
 
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 

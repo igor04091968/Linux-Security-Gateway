@@ -1,3 +1,7 @@
+# LSG 0.3.38 — nftables `fwd` projection
+
+Adds bounded read-only structural projection for nftables `fwd` device-only netdev and IPv4/IPv6 neighbor forwarding forms. The decoder checks BE32 encoding, register windows, required combinations and malformed/unknown/duplicate attributes. It does not evaluate chain/hook context or packet behavior. Full CI passed with 196 Rust tests and synthetic desktop/mobile browser checks. Local live Netfilter reads returned `PermissionDenied`; release acceptance remains PARTIAL.
+
 # LSG 0.3.37 — nftables `dup` projection
 
 Adds bounded read-only structural projection for nftables `dup` address and device source registers. The decoder validates BE32 fields, register windows, duplicates, unknown attributes and byte-order flags while preserving opaque data. Full CI passed with 194 Rust tests and synthetic desktop/mobile browser checks. Local live Netfilter reads returned `PermissionDenied`; FR-02 remains PARTIAL.
