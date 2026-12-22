@@ -17,7 +17,7 @@ Linux dumps `MSS` as BE16, `WSCALE` as U8, and `FLAGS` as BE32; all three fields
 - `cargo audit` found no known vulnerable dependencies. It retained the existing unmaintained transitive `paste 1.0.15` warning (`RUSTSEC-2024-0436`). `cargo tree -i paste` traces it through `either_of`, Leptos, and Tachys.
 - Browser screenshots contain only synthetic DEMO data at 1440×900 and 390×844; both were inspected: [`desktop`](docs/evidence/nftables-synproxy-synthetic-1440x900.png), [`mobile`](docs/evidence/nftables-synproxy-synthetic-390x844.png).
 - The browser runtime harness made ten sequential local nftables requests and ten conntrack requests. All returned structured `PermissionDenied`; the independent nftables oracle also returned `PermissionDenied` and the conntrack oracle was unavailable. No live `synproxy` projection was received.
-- CI assembled and validated an Ubuntu 24.04 amd64 DEB/SBOM, but that build used a dirty checkout. It is not a clean-source release artifact. Clean-source packaging and hash verification are recorded in the final report after the documentation commit.
+- A clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from documentation commit `29a96014eb19fce412aa429c7e911f0e0332f9ff`; the manifest records `source_tree_dirty=false`. DEB SHA-256: `1e4bfc88748708d855c5d7eb9f05f26560c77c0109e7425b3bd372cac3107336`; SPDX SBOM SHA-256: `f572cf52e11e7258c9b51998458279787866ed70bb11e177213136a5c69a14c6`. `SHA256SUMS`, manifest and DEB metadata verified. Package is unsigned and uninstalled.
 
 ## Limits
 
