@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.36 CI package validation passed; clean-source DEB/SBOM will be assembled from the final documentation commit.|CI package metadata and systemd units validated; package remains unsigned and uninstalled|
+|Ubuntu 24.04, amd64, local developer account|Clean-source 0.3.36 DEB/SBOM from `ea2940456c53a3ebb1869246708210eae11532f9`; manifest `source_tree_dirty=false`; DEB SHA-256 `9f22a0c3467d4da49dc8a777d012a7dddde14c044e2d097ef4f779d6c1617353`; SPDX SBOM SHA-256 `bbd394a08657cb44c9b4c714b9263c69c1783bf9a9d1f88b6d7395283f3163b1`; `SHA256SUMS` and package metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `socket` projection|PASS in full CI; synthetic screenshots at `docs/evidence/nftables-socket-synthetic-*`|

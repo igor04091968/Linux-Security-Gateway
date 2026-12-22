@@ -16,6 +16,6 @@ The expression projection does not inspect the socket or destination register va
 - Full `scripts/ci.sh` exited 0 with 192 Rust tests. Fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression passed.
 - `cargo audit` found no known vulnerable dependencies. The existing unmaintained transitive `paste 1.0.15` warning remains (`RUSTSEC-2024-0436`).
 - Ten local nftables API reads and ten conntrack API reads returned structured `PermissionDenied`. The independent nftables oracle also returned `PermissionDenied`; the conntrack oracle was unavailable. Live `socket` projection is NOT TESTED.
-- CI package validation passed on the working tree. Clean-source package and SBOM hashes will be recorded after the documentation commit.
+- A clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from documentation commit `ea2940456c53a3ebb1869246708210eae11532f9`; the manifest records `source_tree_dirty=false`. DEB SHA-256: `9f22a0c3467d4da49dc8a777d012a7dddde14c044e2d097ef4f779d6c1617353`; SPDX SBOM SHA-256: `bbd394a08657cb44c9b4c714b9263c69c1783bf9a9d1f88b6d7395283f3163b1`. `SHA256SUMS` and DEB metadata verified. Package is unsigned and uninstalled.
 
 No packet or socket data is inspected and no rule is applied. No host network or service state was changed. FR-02 and Release Candidate acceptance remain PARTIAL.
