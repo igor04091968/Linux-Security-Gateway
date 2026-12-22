@@ -23,7 +23,7 @@ fn message(nonce: &[u8; 32], body: &[u8]) -> Vec<u8> {
     [DOMAIN, nonce.as_slice(), body].concat()
 }
 pub fn send(s: &mut UnixStream, body: &[u8]) -> Result<()> {
-    let mut nonce = [0u8; 32];
+    let mut nonce: [u8; 32] = rand::random();
     s.set_read_timeout(Some(Duration::from_secs(2)))?;
     s.read_exact(&mut nonce)?;
     let mut key = Zeroizing::new([0u8; 32]);
@@ -38,8 +38,7 @@ pub fn receive(mut s: &UnixStream) -> Result<Value> {
         .try_into()
         .map_err(|_| "invalid pinned key")?;
     let key = VerifyingKey::from_bytes(&public)?;
-    let mut nonce = [0u8; 32];
-    OsRng.fill_bytes(&mut nonce);
+    let nonce: [u8; 32] = rand::random();
     s.set_read_timeout(Some(Duration::from_secs(1)))?;
     s.set_write_timeout(Some(Duration::from_secs(1)))?;
     s.write_all(&nonce)?;
@@ -58,15 +57,18 @@ fn challenge_binds_connection_and_request() {
     let mut secret = [0u8; 32];
     OsRng.fill_bytes(&mut secret);
     let key = SigningKey::from_bytes(&secret);
-    let sig = key.sign(&message(&[1; 32], b"Status"));
+    let valid_nonce: [u8; 32] = rand::random();
+    let mut changed_nonce = valid_nonce;
+    changed_nonce[0] ^= 1;
+    let sig = key.sign(&message(&valid_nonce, b"Status"));
     for (nonce, body, ok) in [
-        (1, b"Status".as_slice(), true),
-        (2, b"Status", false),
-        (1, b"Apply", false),
+        (&valid_nonce, b"Status".as_slice(), true),
+        (&changed_nonce, b"Status", false),
+        (&valid_nonce, b"Apply", false),
     ] {
         assert_eq!(
             key.verifying_key()
-                .verify_strict(&message(&[nonce; 32], body), &sig)
+                .verify_strict(&message(nonce, body), &sig)
                 .is_ok(),
             ok
         );

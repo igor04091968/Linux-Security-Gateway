@@ -22,6 +22,7 @@ libc.workspace = true
 
 [dev-dependencies]
 http-body-util.workspace = true
+rand_core.workspace = true
 rcgen.workspace = true
 sqlx.workspace = true
 tempfile = "=3.24.0"

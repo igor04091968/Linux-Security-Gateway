@@ -2,10 +2,36 @@ use super::*;
 use axum::{body::Body, http::Request};
 use http_body_util::BodyExt;
 use lsg_security::{LoginGrant, Role, SecurityStore};
+use rand_core::{OsRng, RngCore};
+use std::sync::OnceLock;
 use tower::ServiceExt;
 
 const HOST: &str = "127.0.0.1:24841";
-const TEST_PASSWORD: &str = "valid-local-test-password-43";
+
+fn generated_password() -> String {
+    let mut rng = OsRng;
+    let mut password = String::with_capacity(64);
+    for _ in 0..4 {
+        use std::fmt::Write as _;
+        write!(password, "{:016x}", rng.next_u64()).expect("writing to a String cannot fail");
+    }
+    password
+}
+
+fn test_password() -> &'static str {
+    static PASSWORD: OnceLock<String> = OnceLock::new();
+    PASSWORD.get_or_init(generated_password)
+}
+
+fn replacement_password() -> &'static str {
+    static PASSWORD: OnceLock<String> = OnceLock::new();
+    PASSWORD.get_or_init(generated_password)
+}
+
+fn invalid_password() -> &'static str {
+    static PASSWORD: OnceLock<String> = OnceLock::new();
+    PASSWORD.get_or_init(generated_password)
+}
 
 async fn fixture(mode: RunMode, role: Role) -> (Router, SecurityStore, LoginGrant) {
     fixture_with_discovery(mode, role, false, None).await
@@ -19,7 +45,7 @@ async fn fixture_with_discovery(
 ) -> (Router, SecurityStore, LoginGrant) {
     let security = SecurityStore::connect("sqlite::memory:").await.unwrap();
     security
-        .initialize_admin("owner", TEST_PASSWORD)
+        .initialize_admin("owner", test_password())
         .await
         .unwrap();
     let username = if role == Role::SuperAdmin {
@@ -29,12 +55,12 @@ async fn fixture_with_discovery(
     };
     if role != Role::SuperAdmin {
         security
-            .create_user(username, TEST_PASSWORD, role)
+            .create_user(username, test_password(), role)
             .await
             .unwrap();
     }
     let grant = security
-        .login(username, TEST_PASSWORD, "127.0.0.1", "offline test")
+        .login(username, test_password(), "127.0.0.1", "offline test")
         .await
         .unwrap()
         .unwrap();
@@ -891,7 +917,7 @@ async fn conntrack_is_authenticated_disabled_by_default_and_demo_is_synthetic() 
 async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
     let security = SecurityStore::connect("sqlite::memory:").await.unwrap();
     security
-        .initialize_admin("owner", TEST_PASSWORD)
+        .initialize_admin("owner", test_password())
         .await
         .unwrap();
     let state = AppState {
@@ -920,7 +946,7 @@ async fn login_requires_origin_rotates_ids_and_uses_host_only_cookie() {
         monitoring: monitoring::Sampler::default(),
     };
     let router = app(state, PathBuf::from("missing"));
-    let body = serde_json::json!({"username":"owner", "password":TEST_PASSWORD});
+    let body = serde_json::json!({"username":"owner", "password":test_password()});
     let denied = send(
         &router,
         Method::POST,
@@ -1023,14 +1049,14 @@ async fn each_role_is_enforced_server_side_for_users_and_audit() {
     {
         let username = format!("role{index}");
         security
-            .create_user(&username, TEST_PASSWORD, role)
+            .create_user(&username, test_password(), role)
             .await
             .unwrap();
         accounts.push((role, username));
     }
     for (role, username) in accounts {
         let grant = security
-            .login(&username, TEST_PASSWORD, "127.0.0.1", "test")
+            .login(&username, test_password(), "127.0.0.1", "test")
             .await
             .unwrap()
             .unwrap();
@@ -1136,20 +1162,20 @@ async fn last_superadmin_protection_and_session_idor_are_audited() {
     .await;
     assert_eq!(demote.status(), StatusCode::CONFLICT);
     let _target = security
-        .create_user("viewer-two", TEST_PASSWORD, Role::ReadOnly)
+        .create_user("viewer-two", test_password(), Role::ReadOnly)
         .await
         .unwrap();
     let target_session = security
-        .login("viewer-two", TEST_PASSWORD, "127.0.0.1", "test")
+        .login("viewer-two", test_password(), "127.0.0.1", "test")
         .await
         .unwrap()
         .unwrap();
     let viewer = security
-        .create_user("viewer-one", TEST_PASSWORD, Role::ReadOnly)
+        .create_user("viewer-one", test_password(), Role::ReadOnly)
         .await
         .unwrap();
     let viewer_session = security
-        .login(&viewer.username, TEST_PASSWORD, "127.0.0.1", "test")
+        .login(&viewer.username, test_password(), "127.0.0.1", "test")
         .await
         .unwrap()
         .unwrap();
@@ -1184,14 +1210,14 @@ async fn last_superadmin_protection_and_session_idor_are_audited() {
 #[tokio::test]
 async fn password_change_revokes_sessions_and_audit_omits_all_password_values() {
     let (router, security, grant) = fixture(RunMode::Normal, Role::SuperAdmin).await;
-    let next_password = "replacement-local-test-password-44";
+    let next_password = replacement_password();
     let response = send(
         &router,
         Method::POST,
         "/api/v1/auth/password",
         Some(&grant.token),
         Some(&grant.csrf_token),
-        Some(serde_json::json!({"current_password":TEST_PASSWORD,"new_password":next_password})),
+        Some(serde_json::json!({"current_password":test_password(),"new_password":next_password})),
         Some(&local_origin()),
     )
     .await;
@@ -1217,7 +1243,7 @@ async fn password_change_revokes_sessions_and_audit_omits_all_password_values() 
             .unwrap()
             .is_some()
     );
-    let wrong = "this-wrong-password-must-not-be-audit-logged";
+    let wrong = invalid_password();
     assert_eq!(
         send(
             &router,
@@ -1233,7 +1259,7 @@ async fn password_change_revokes_sessions_and_audit_omits_all_password_values() 
         StatusCode::UNAUTHORIZED
     );
     let serialized = serde_json::to_string(&security.audit(200, false).await.unwrap()).unwrap();
-    for secret in [TEST_PASSWORD, next_password, wrong] {
+    for secret in [test_password(), next_password, wrong] {
         assert!(!serialized.contains(secret));
     }
 }
@@ -1261,14 +1287,14 @@ async fn brute_force_limit_returns_429_and_audits_without_username_or_password()
         "/api/v1/auth/login",
         None,
         None,
-        Some(serde_json::json!({"username":"owner", "password":TEST_PASSWORD})),
+        Some(serde_json::json!({"username":"owner", "password":test_password()})),
         Some(&local_origin()),
     )
     .await;
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     let events = serde_json::to_string(&security.audit(200, true).await.unwrap()).unwrap();
     assert!(!events.contains("wrong-offline-password-777"));
-    assert!(!events.contains(TEST_PASSWORD));
+    assert!(!events.contains(test_password()));
 }
 
 #[tokio::test]
@@ -1343,11 +1369,11 @@ async fn ipc_api_uses_typed_protocol_and_checks_agent_peer_uid() {
     });
     let security = SecurityStore::connect("sqlite::memory:").await.unwrap();
     security
-        .initialize_admin("owner", TEST_PASSWORD)
+        .initialize_admin("owner", test_password())
         .await
         .unwrap();
     let grant = security
-        .login("owner", TEST_PASSWORD, "127.0.0.1", "test")
+        .login("owner", test_password(), "127.0.0.1", "test")
         .await
         .unwrap()
         .unwrap();

@@ -40,4 +40,12 @@ The package produced by this full CI run came from a dirty working tree and is n
 
 ## Current gate
 
-Status: **PARTIAL — public scanner remediation verified; 37 CodeQL findings remain open.** Dependabot's `rpassword` alert and the workflow permission finding are fixed; Secret Scanning reports zero alerts. Do not describe CodeQL as clean while the 37 test-oriented findings remain open.
+Status: **PARTIAL.** The published scan reported 37 CodeQL findings on its scanned revision; local source remediation is recorded below but has not been scanned. Dependabot's `rpassword` alert and the workflow permission finding are fixed, and Secret Scanning reported zero alerts. Do not claim CodeQL is clean until GitHub scans the remediation commit.
+
+
+## Local remediation after the published scan — 2026-12-23
+
+- The published default branch at `a518ded9bb2064305c75343bef46b67eddc64d1a` had 37 open `rust/hard-coded-cryptographic-value` alerts.
+- Local source changes remove fixed password literals from the relevant security/API tests, remove the fixed dummy verification candidate, and replace fixed channel nonce values with generated cryptographic nonces. No alert was dismissed or suppressed.
+- Focused tests passed: API 36/36, security 17/17, separate server crate 4/4. Full `scripts/ci.sh` passed with 196 workspace tests, strict Clippy, release/WASM builds, dependency boundaries, package validation, Playwright and HTTPS regression. `cargo audit` reported no known vulnerable dependencies and one existing unmaintained `paste 1.0.15` warning (`RUSTSEC-2024-0436`).
+- The CodeQL CLI is not installed locally. The edited source has not been pushed and the GitHub CodeQL workflow has not scanned it. Therefore the dashboard still describes the published baseline; do not claim that all alerts are closed until a hosted scan confirms it.

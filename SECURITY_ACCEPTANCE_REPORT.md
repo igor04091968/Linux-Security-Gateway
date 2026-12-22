@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.36, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.39, not production acceptance.
 
 ## Verified controls
 
@@ -38,7 +38,7 @@
 - No install/upgrade/remove or live systemd lifecycle was tested.
 - No production host, production proxy, or production network was contacted or modified.
 - No independent application security assessment, penetration test, WCAG audit, load/performance test, multi-kernel test, or full secret-canary test was run.
-- GitHub hosted `local-validation` and the CodeQL analyses passed on commit `d162020fac74c9ddfff8532a271bf8fb5c33b066`. Dependabot marked the `rpassword` alert fixed, Secret Scanning reports zero alerts, and the CodeQL workflow-permissions alert is fixed. 37 CodeQL hard-coded-value alerts remain open and are reviewed as test fixtures/overwritten buffers; see [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md). This is not a clean CodeQL dashboard.
+- GitHub hosted `local-validation` and the CodeQL analyses passed on commit `d162020fac74c9ddfff8532a271bf8fb5c33b066`. Dependabot marked the `rpassword` alert fixed, Secret Scanning reports zero alerts, and the CodeQL workflow-permissions alert is fixed. The published scan reported 37 hard-coded-value alerts in test fixtures and overwritten buffers. Source remediation is now local and awaits a hosted rescan; see [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md). The public dashboard is not yet clean.
 - nftables semantic completeness and conntrack runtime access/oracle remain open; see the subsystem reports.
 
 ## Network change statement
@@ -46,3 +46,8 @@
 During this increment, no interface, address, route, rule, neighbour table, firewall, namespace, sysctl, service, SSH, DNS, or proxy configuration was changed. The only package operation was local DEB assembly and inspection under the repository's `target/` directory.
 
 Security acceptance for release remains BLOCKED on FR-06/FR-07 implementation and the separate runtime gates in [ACCEPTANCE_CRITERIA.md](ACCEPTANCE_CRITERIA.md).
+
+
+## CodeQL follow-up — 2026-12-23
+
+The 37 hard-coded-value locations visible on the published 0.3.38 commit have been changed locally: fixed password fixtures are generated through the OS RNG, the dummy verification candidate is generated at runtime, and channel challenge nonces/test vectors are random. No CodeQL suppressions or dismissals were added. The current public scan has not evaluated this working tree, so alert closure remains unverified and the security gate is PARTIAL. See [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md).

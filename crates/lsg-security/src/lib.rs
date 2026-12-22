@@ -976,7 +976,7 @@ impl SecurityStore {
         self.reserve_login_attempt(&username_key, source, now)
             .await?;
         if username.trim().len() > 64 || password.len() > 1024 || password.chars().count() > 256 {
-            verify_dummy("bounded-invalid-login-input")?;
+            verify_dummy(&random_secret())?;
             return Ok(None);
         }
         let row = sqlx::query_as::<_, (String, String, String, i64)>(
@@ -1430,6 +1430,17 @@ fn safe_user_agent(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::OnceLock;
+
+    fn test_password() -> &'static str {
+        static PASSWORD: OnceLock<String> = OnceLock::new();
+        PASSWORD.get_or_init(random_secret)
+    }
+
+    fn replacement_password() -> &'static str {
+        static PASSWORD: OnceLock<String> = OnceLock::new();
+        PASSWORD.get_or_init(random_secret)
+    }
 
     async fn store() -> SecurityStore {
         SecurityStore::connect("sqlite::memory:").await.unwrap()
@@ -1898,12 +1909,9 @@ mod tests {
     async fn initial_admin_is_explicit_unique_and_password_is_argon2id() {
         let db = store().await;
         assert_eq!(db.user_count().await.unwrap(), 0);
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         assert!(matches!(
-            db.initialize_admin("second", "a-long-test-password-42")
-                .await,
+            db.initialize_admin("second", test_password()).await,
             Err(SecurityError::AlreadyInitialized)
         ));
         let encoded: String = sqlx::query_scalar("SELECT password_hash FROM users")
@@ -1911,22 +1919,20 @@ mod tests {
             .await
             .unwrap();
         assert!(encoded.starts_with("$argon2id$v=19$"));
-        assert!(!encoded.contains("a-long-test-password-42"));
+        assert!(!encoded.contains(test_password()));
     }
 
     #[tokio::test]
     async fn successful_login_issues_rotated_opaque_session_and_csrf_tokens() {
         let db = store().await;
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         let one = db
-            .login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+            .login("owner", test_password(), "127.0.0.1", "test")
             .await
             .unwrap()
             .unwrap();
         let two = db
-            .login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+            .login("owner", test_password(), "127.0.0.1", "test")
             .await
             .unwrap()
             .unwrap();
@@ -1952,11 +1958,9 @@ mod tests {
     #[tokio::test]
     async fn session_absolute_and_idle_expiry_and_logout_are_server_enforced() {
         let db = store().await;
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         let grant = db
-            .login("owner", "a-long-test-password-42", "local", "test")
+            .login("owner", test_password(), "local", "test")
             .await
             .unwrap()
             .unwrap();
@@ -1968,7 +1972,7 @@ mod tests {
                 .is_none()
         );
         let expired = db
-            .login("owner", "a-long-test-password-42", "local", "test")
+            .login("owner", test_password(), "local", "test")
             .await
             .unwrap()
             .unwrap();
@@ -1985,7 +1989,7 @@ mod tests {
                 .is_none()
         );
         let absolute_expired = db
-            .login("owner", "a-long-test-password-42", "local", "test")
+            .login("owner", test_password(), "local", "test")
             .await
             .unwrap()
             .unwrap();
@@ -2006,15 +2010,13 @@ mod tests {
     #[tokio::test]
     async fn disabling_non_admin_revokes_their_sessions_and_ownership_is_scoped() {
         let db = store().await;
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         let user = db
-            .create_user("viewer", "viewer-password-123", Role::ReadOnly)
+            .create_user("viewer", test_password(), Role::ReadOnly)
             .await
             .unwrap();
         let grant = db
-            .login("viewer", "viewer-password-123", "local", "test")
+            .login("viewer", test_password(), "local", "test")
             .await
             .unwrap()
             .unwrap();
@@ -2031,7 +2033,7 @@ mod tests {
                 .is_none()
         );
         assert!(
-            db.login("viewer", "viewer-password-123", "local", "test")
+            db.login("viewer", test_password(), "local", "test")
                 .await
                 .unwrap()
                 .is_none()
@@ -2044,9 +2046,7 @@ mod tests {
         let db_path = directory.path().join("private.sqlite3");
         let url = format!("sqlite://{}", db_path.display());
         let db = SecurityStore::connect(&url).await.unwrap();
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         let metadata = std::fs::metadata(&db_path).unwrap();
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
@@ -2055,9 +2055,7 @@ mod tests {
     #[tokio::test]
     async fn brute_force_limiter_and_disabled_account_deny_login() {
         let db = store().await;
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         for i in 0..LOGIN_ATTEMPT_LIMIT {
             assert!(
                 db.login("owner", "wrong-password", &format!("source{i}"), "test")
@@ -2073,14 +2071,14 @@ mod tests {
                 .unwrap();
         }
         assert!(matches!(
-            db.login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+            db.login("owner", test_password(), "127.0.0.1", "test")
                 .await,
             Err(LoginError::RateLimited)
         ));
 
         let other = store().await;
         other
-            .initialize_admin("owner", "a-long-test-password-42")
+            .initialize_admin("owner", test_password())
             .await
             .unwrap();
         for index in 0..LOGIN_SOURCE_ATTEMPT_LIMIT {
@@ -2091,7 +2089,7 @@ mod tests {
         }
         assert!(matches!(
             other
-                .login("owner", "a-long-test-password-42", "127.0.0.1", "test")
+                .login("owner", test_password(), "127.0.0.1", "test")
                 .await,
             Err(LoginError::RateLimited)
         ));
@@ -2100,9 +2098,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_login_attempts_cannot_race_past_the_rate_limit() {
         let db = store().await;
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         let mut attempts = Vec::new();
         for _ in 0..8 {
             let db = db.clone();
@@ -2135,17 +2131,15 @@ mod tests {
     #[tokio::test]
     async fn password_change_revokes_every_session_and_last_admin_is_protected() {
         let db = store().await;
-        db.initialize_admin("owner", "a-long-test-password-42")
-            .await
-            .unwrap();
+        db.initialize_admin("owner", test_password()).await.unwrap();
         let user = db.list_users().await.unwrap().remove(0);
         let one = db
-            .login("owner", "a-long-test-password-42", "local", "test")
+            .login("owner", test_password(), "local", "test")
             .await
             .unwrap()
             .unwrap();
         let two = db
-            .login("owner", "a-long-test-password-42", "local", "test")
+            .login("owner", test_password(), "local", "test")
             .await
             .unwrap()
             .unwrap();
@@ -2157,17 +2151,13 @@ mod tests {
             db.set_role(&user.user_id, Role::ReadOnly).await,
             Err(SecurityError::LastSuperAdmin)
         ));
-        db.change_password(
-            &user.user_id,
-            "a-long-test-password-42",
-            "another-long-test-password-43",
-        )
-        .await
-        .unwrap();
+        db.change_password(&user.user_id, test_password(), replacement_password())
+            .await
+            .unwrap();
         assert!(db.principal_for_token(&one.token).await.unwrap().is_none());
         assert!(db.principal_for_token(&two.token).await.unwrap().is_none());
         assert!(
-            db.login("owner", "another-long-test-password-43", "local", "test")
+            db.login("owner", replacement_password(), "local", "test")
                 .await
                 .unwrap()
                 .is_some()
