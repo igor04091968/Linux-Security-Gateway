@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.31 clean-source DEB/SBOM packaging is pending from the final documentation commit.|BUILD/PACKAGING pending; package will remain unsigned and uninstalled|
+|Ubuntu 24.04, amd64, local developer account|0.3.31 clean-source DEB/SBOM from `1563db71c51ff960a028f34341587b0e744e8c77`; manifest confirms `source_tree_dirty=false`; DEB SHA-256 `32150f6279c9d8c515bc43582474a488479081c64f7b330b47fbc6d0e0aa07fd`; SPDX SBOM SHA-256 `c0089ace4f5f0540bd3b556bfc1ca05fa56186b7d8f1e7c31044b436976ff113`; `SHA256SUMS` and DEB metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `rt` projection|0.3.31 full CI PASS; synthetic desktop/mobile screenshots are in `docs/evidence/nftables-rt-synthetic-*`|

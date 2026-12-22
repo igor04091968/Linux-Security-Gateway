@@ -16,7 +16,7 @@ Unknown keys/attributes, duplicates, wrong widths or byte order, missing fields,
 - `cargo audit` found no known vulnerable dependencies and retained the existing allowed warning for unmaintained transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
 - Ten local sequential read-only nftables API attempts returned structured `PermissionDenied`; the independent native oracle returned the same status. No successful live `rt` record was available, so runtime projection remains NOT TESTED.
 - Synthetic browser screenshots: [`1440×900`](docs/evidence/nftables-rt-synthetic-1440x900.png) and [`390×844`](docs/evidence/nftables-rt-synthetic-390x844.png).
-- Clean-source Ubuntu 24.04 amd64 DEB/SBOM hashes will be recorded in the compatibility matrix after packaging from the committed tree.
+- Clean-source Ubuntu 24.04 amd64 DEB/SBOM were assembled from documentation commit `1563db71c51ff960a028f34341587b0e744e8c77`; the manifest records `source_tree_dirty=false`. DEB SHA-256: `32150f6279c9d8c515bc43582474a488479081c64f7b330b47fbc6d0e0aa07fd`; SPDX SBOM SHA-256: `c0089ace4f5f0540bd3b556bfc1ca05fa56186b7d8f1e7c31044b436976ff113`. All `SHA256SUMS` entries and package metadata verified. The package is unsigned and uninstalled.
 
 ## Limits
 
