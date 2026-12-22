@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|Version 0.3.30 package validation passed in full CI; clean-source package, SBOM, manifest and SHA-256 pins are pending the clean build from the documentation commit.|BUILD/PACKAGING CI PASS; unsigned; installation and service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|0.3.30 clean-source DEB/SBOM from `671d300e32923c9170599404533d3e6042edbbea`; manifest confirms `source_tree_dirty=false`; DEB SHA-256 `6d4797b26b5ca90949343123d6baa6a583338360de3d4ff8933c86992c294936`; SPDX SBOM SHA-256 `e11b06b20e3b997485d13ec68a254b984280040430823ebc5ad28310e089f947`; `SHA256SUMS` verified.|BUILD/PACKAGING PASS; unsigned; installation and service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `exthdr` projection|0.3.30 full CI PASS; synthetic desktop/mobile screenshots are in `docs/evidence/nftables-exthdr-synthetic-*`|
