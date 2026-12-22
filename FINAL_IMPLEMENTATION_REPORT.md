@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.36
+**Latest implementation version:** 0.3.37
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-Version 0.3.36 adds bounded Linux v6.12-checked nftables `socket` projection. Full `scripts/ci.sh` passed with 192 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection remains NOT TESTED. A clean-source Ubuntu 24.04 amd64 package from `ea2940456c53a3ebb1869246708210eae11532f9` records `source_tree_dirty=false`; DEB SHA-256 `9f22a0c3467d4da49dc8a777d012a7dddde14c044e2d097ef4f779d6c1617353`, SPDX SBOM SHA-256 `bbd394a08657cb44c9b4c714b9263c69c1783bf9a9d1f88b6d7395283f3163b1`; checksums and metadata verified. Package unsigned and uninstalled. FR-02 and the overall release remain PARTIAL. See [socket report](FR02_SOCKET_IMPLEMENTATION.md), [tproxy report](FR02_TPROXY_IMPLEMENTATION.md), [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
+Version 0.3.37 adds a bounded nftables `dup` projection. Full `scripts/ci.sh` passed with 194 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`; live projection remains NOT TESTED. The 0.3.37 clean-source DEB/SBOM will be rebuilt after the documentation commit. Package remains unsigned and uninstalled. FR-02 and the overall release remain PARTIAL. See [dup report](FR02_DUP_IMPLEMENTATION.md), [socket report](FR02_SOCKET_IMPLEMENTATION.md), [tproxy report](FR02_TPROXY_IMPLEMENTATION.md), [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -38,6 +38,10 @@ Baseline: `165858875e2f8bee4395cb4cc43afed968c2caea`. Implementation commit: `0a
 ## Version 0.3.36 increment
 
 Baseline: `f1b8cc85542b49a4cbec93d79c461ea35df0ea9e`. Implementation commit: `0bdad7ce2a29d650b0d131926d02d45b8b260d5a`; documentation/package-source commit: `ea2940456c53a3ebb1869246708210eae11532f9`. Adds bounded projection for Linux v6.12 `socket` key, destination register and optional cgroup-v2 level. The projection validates supported keys, BE32 fields, key-specific register windows, required/forbidden level fields and maximum level. Full CI passed with 192 Rust tests and browser/HTTPS checks. Ten local nftables and conntrack reads returned `PermissionDenied`; live projection is NOT TESTED. Clean-source package hashes and validation are recorded in the [increment report](FR02_SOCKET_IMPLEMENTATION.md) and [compatibility matrix](COMPATIBILITY_MATRIX.md).
+
+## Version 0.3.37 increment
+
+Baseline: `8fbb7fca47bd7f59641b4a39f840ec46b8d697ab`. Implementation commit: `243064a7e218cab39911ab15fb8c746d6f65b2ce`. Adds bounded Linux v6.12 `dup` expression projection for address and device source-register attributes. It validates BE32 encoding, register windows, duplicates and unknown fields while preserving opaque data. Full CI passed with 194 Rust tests, strict Clippy, release/WASM builds, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack cycles returned `PermissionDenied`; the independent nftables oracle was denied and the conntrack oracle was unavailable. Therefore live projection remains NOT TESTED. Clean-source package metadata is pending the documentation commit. See [FR-02 dup report](FR02_DUP_IMPLEMENTATION.md).
 
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 

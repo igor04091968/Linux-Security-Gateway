@@ -83,6 +83,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.36 добавляет bounded projection nftables `socket` по Linux v6.12 для `transparent`, `mark`, `wildcard` и `cgroupv2`. KEY, DREG и cgroupv2 LEVEL проверяются как BE32; размеры register окна составляют 1/4/1/8 байт соответственно, `LEVEL` обязателен только для cgroupv2 и ограничен 255. Значение socket и ограничения enclosing chain не оцениваются. См. [FR-02 socket report](FR02_SOCKET_IMPLEMENTATION.md).
 
+Версия 0.3.37 добавляет bounded structural projection nftables `dup` для source-register адреса и устройства. Атрибуты BE32, register windows, дубликаты и неизвестные поля проверяются, а сырые сведения остаются в agent-local capture. Доступ к значениям регистров, проверка family/hook контекста и фактическое исполнение правила не входят в projection. См. [FR-02 dup report](FR02_DUP_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh

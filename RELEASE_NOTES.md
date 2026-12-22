@@ -1,3 +1,7 @@
+# LSG 0.3.37 — nftables `dup` projection
+
+Adds bounded read-only structural projection for nftables `dup` address and device source registers. The decoder validates BE32 fields, register windows, duplicates, unknown attributes and byte-order flags while preserving opaque data. Full CI passed with 194 Rust tests and synthetic desktop/mobile browser checks. Local live Netfilter reads returned `PermissionDenied`; FR-02 remains PARTIAL.
+
 # LSG 0.3.36 — nftables `socket` projection
 
 Adds bounded read-only projection for nftables socket keys `transparent`, `mark`, `wildcard` and `cgroupv2`. It validates BE32 fields, key-specific register widths, cgroup-v2 level, required/forbidden fields, duplicates and unknown attributes. It does not inspect socket values. Full CI passed with 192 Rust tests; live Netfilter reads returned `PermissionDenied`, so FR-02 remains PARTIAL.

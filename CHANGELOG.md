@@ -2,6 +2,7 @@
 
 ## Unreleased · LSG Release Program 1.0
 
+- Version 0.3.37: добавлена bounded read-only projection nftables `dup` для BE32 address/device source-register attributes. Проверяются register windows, дубликаты, неизвестные поля и byte-order flags; неизвестные данные сохраняются как opaque. Full `scripts/ci.sh` прошёл с 194 тестами; local Netfilter reads возвращают `PermissionDenied`, FR-02 остаётся PARTIAL.
 - Version 0.3.36: добавлена bounded nftables `socket` projection для `transparent`, `mark`, `wildcard`, `cgroupv2`; проверяются BE32 fields, register widths/windows, cgroup level, дубликаты и unknown attributes. Полный CI прошёл с 192 тестами; live чтение осталось `PermissionDenied`, FR-02 остаётся PARTIAL.
 - Version 0.3.35: добавлена bounded projection nftables `tproxy` для IPv4/IPv6 и port-only `unspec`. Проверяются BE32 поля, family, дубликаты, неизвестные атрибуты и register windows 4/16/2 байта. Full CI прошёл с 190 тестами; live Netfilter чтение осталось `PermissionDenied`, поэтому FR-02 остаётся PARTIAL.
 - Version 0.3.34: добавлена bounded Linux v6.12-проверенная projection nftables `synproxy` для MSS, window scale и flags. Проверяются BE16/U8/BE32 wire layouts, обязательные dump fields, порядок, дубликаты и mask из четырёх поддерживаемых option bits. Полный CI прошёл с 188 Rust-тестами; live nftables и conntrack чтение осталось `PermissionDenied`, поэтому FR-02 остаётся PARTIAL. Пакеты и SYN-cookie behavior не обрабатываются; IPC v8 и raw-first read-only transport не менялись.
