@@ -823,6 +823,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("hash", "hash") => {
                 projection_complete &= project_hash_expression(values, &mut attributes);
             }
+            ("synproxy", "synproxy") => {
+                projection_complete &= project_synproxy_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2699,6 +2702,87 @@ fn project_hash_expression(
         mark_expression_attribute_unrecognized(output, OFFSET);
         mark_expression_attribute_unrecognized(output, MODULUS);
     }
+    complete
+}
+
+fn project_synproxy_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_synproxy_do_dump emits MSS and FLAGS in network order,
+    // and WSCALE as a plain U8. The projection describes parameters only.
+    const MSS: u16 = 1;
+    const WSCALE: u16 = 2;
+    const FLAGS: u16 = 3;
+    const FLAG_MSS: u32 = 1 << 0;
+    const FLAG_WSCALE: u32 = 1 << 1;
+    const FLAG_SACK_PERM: u32 = 1 << 2;
+    const FLAG_TIMESTAMP: u32 = 1 << 3;
+    const FLAG_MASK: u32 = FLAG_MSS | FLAG_WSCALE | FLAG_SACK_PERM | FLAG_TIMESTAMP;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 4];
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (MSS..=FLAGS).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid, expected_kind) = match kind {
+            MSS => {
+                let parsed = read_nla_be_u16(value);
+                (
+                    "mss",
+                    parsed.map(|number| number.to_string()),
+                    parsed.is_some(),
+                    kind | NLA_F_NET_BYTEORDER,
+                )
+            }
+            WSCALE => {
+                let parsed = read_nla_u8(value);
+                (
+                    "window_scale",
+                    parsed.map(|number| number.to_string()),
+                    parsed.is_some(),
+                    kind,
+                )
+            }
+            FLAGS => {
+                let parsed = read_nla_be_u32(value);
+                let text = parsed.map(|flags| {
+                    let mut names = Vec::new();
+                    for (bit, name) in [
+                        (FLAG_MSS, "mss"),
+                        (FLAG_WSCALE, "wscale"),
+                        (FLAG_SACK_PERM, "sack_perm"),
+                        (FLAG_TIMESTAMP, "timestamp"),
+                    ] {
+                        if flags & bit != 0 {
+                            names.push(name);
+                        }
+                    }
+                    format!("0x{flags:08x} ({})", names.join(","))
+                });
+                (
+                    "flags",
+                    text,
+                    parsed.is_some_and(|flags| flags & !FLAG_MASK == 0),
+                    kind | NLA_F_NET_BYTEORDER,
+                )
+            }
+            _ => ("unknown", None, false, kind),
+        };
+        let valid = valid && !duplicate && raw_kind == expected_kind;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[MSS as usize] && seen[WSCALE as usize] && seen[FLAGS as usize];
     complete
 }
 
@@ -5090,6 +5174,87 @@ mod tests {
         let mut malformed = jenkins();
         malformed[0] = DefaultNla::new(1, 1_u32.to_be_bytes().to_vec());
         assert!(!project(malformed).decoded);
+    }
+
+    #[test]
+    fn synproxy_expression_projects_dump_fields_and_known_flags() {
+        let be16 = |kind: u16, value: u16| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        for flags in [0, 0x0f] {
+            let projection = project_expression(
+                "synproxy".into(),
+                &Expressions::Other {
+                    expression_type: "synproxy".into(),
+                    attributes: vec![be16(1, 1460), DefaultNla::new(2, vec![7]), be32(3, flags)],
+                },
+            );
+            assert!(projection.decoded, "{projection:?}");
+            assert_eq!(projection.attributes[0].field, "mss");
+            assert_eq!(projection.attributes[0].value.as_deref(), Some("1460"));
+            assert_eq!(projection.attributes[1].field, "window_scale");
+            assert_eq!(projection.attributes[2].field, "flags");
+        }
+        let enabled = project_expression(
+            "synproxy".into(),
+            &Expressions::Other {
+                expression_type: "synproxy".into(),
+                attributes: vec![be16(1, 1460), DefaultNla::new(2, vec![7]), be32(3, 0x0f)],
+            },
+        );
+        assert_eq!(
+            enabled.attributes[2].value.as_deref(),
+            Some("0x0000000f (mss,wscale,sack_perm,timestamp)")
+        );
+    }
+
+    #[test]
+    fn synproxy_expression_rejects_unknown_duplicate_malformed_and_missing_fields() {
+        let be16 = |kind: u16, value: u16| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "synproxy".into(),
+                &Expressions::Other {
+                    expression_type: "synproxy".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid = || vec![be16(1, 1460), DefaultNla::new(2, vec![7]), be32(3, 0x0f)];
+
+        assert!(!project(valid()[..2].to_vec()).decoded);
+        assert!(
+            !project(vec![
+                be16(1, 1460),
+                DefaultNla::new(2, vec![7]),
+                be32(3, 0x10)
+            ])
+            .decoded
+        );
+
+        let mut duplicate = valid();
+        duplicate.push(be16(1, 1400));
+        assert!(!project(duplicate).decoded);
+
+        let mut unknown = valid();
+        unknown.push(DefaultNla::new(99, vec![0xaa]));
+        assert!(!project(unknown).decoded);
+
+        let mut bad_mss_flags = valid();
+        bad_mss_flags[0] = DefaultNla::new(1, 1460_u16.to_be_bytes().to_vec());
+        assert!(!project(bad_mss_flags).decoded);
+
+        let mut bad_wscale_width = valid();
+        bad_wscale_width[1] = DefaultNla::new(2, vec![1, 2]);
+        assert!(!project(bad_wscale_width).decoded);
     }
 
     #[test]
