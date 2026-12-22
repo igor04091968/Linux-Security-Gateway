@@ -1,3 +1,9 @@
+# LSG 0.3.30 — nftables `exthdr` projection
+
+Adds bounded typed projection of Linux v6.12 nftables `exthdr` attributes for IPv6 extension headers, IPv4 options, TCP option read/set/strip, SCTP chunks and DCCP options. Unknown, duplicate, malformed and unsupported values remain `OPAQUE/PARTIAL`; packet bytes and rule behavior are not interpreted. IPC v8 and the shared raw-first read-only transport are unchanged.
+
+Full `scripts/ci.sh` passed with 180 Rust tests, strict Rust/WASM Clippy, release/WASM builds, dependency boundaries, `cargo audit`, package validation, Playwright and HTTPS regression. Ten local nftables discovery cycles and the native oracle returned `PermissionDenied`, so successful live collection is NOT TESTED and FR-02 remains PARTIAL. Synthetic browser evidence is in `docs/evidence/nftables-exthdr-synthetic-1440x900.png` and `docs/evidence/nftables-exthdr-synthetic-390x844.png`.
+
 # LSG 0.3.29 — security maintenance increment
 
 Updates `rpassword` from 7.4.0 to 7.5.0 for GHSA-2p6r-x3vv-xqm2, replaces the static timing-equalization dummy password with an OS-random process-local value, and makes GitHub Actions use minimal token permissions and install its required `ripgrep` tool.
