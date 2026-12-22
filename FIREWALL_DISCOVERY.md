@@ -10,6 +10,8 @@
 
 Версия 0.3.30 добавляет bounded `exthdr` projection по Linux v6.12 `nft_exthdr.c` и UAPI. Поддерживается структурное отображение IPv6 extension header, IPv4 option, TCP option read/set/strip, SCTP chunk и DCCP option. Проверяются порядок, дубликаты, обязательные поля, byte-order flags, operation/flag значения, поддерживаемые IPv4 option types и границы регистров. Для TCP strip принимается kernel dump с нулевыми common-полями без регистров. Неизвестные и malformed поля остаются `OPAQUE/PARTIAL`; содержимое пакета и поведение правила не интерпретируются. IPC v8 и общий raw-first transport не менялись. См. [FR-02 exthdr report](FR02_EXTHDR_IMPLEMENTATION.md).
 
+Версия 0.3.31 добавляет bounded `rt` projection по Linux v6.12 `nft_rt.c` и UAPI. Проекция сохраняет `KEY` и `DREG`, распознаёт `classid`, `nexthop4`, `nexthop6`, `tcpmss` и `xfrm`, а размер результата каждого key используется для проверки register window. Значения регистров и фактический маршрут не вычисляются. Неизвестные enum/NLA, дубликаты, неверная ширина и byte order, отсутствующие поля и выход за register window оставляют expression `OPAQUE/PARTIAL`. IPC v8 и общий raw-first transport не менялись. См. [FR-02 rt report](FR02_RT_IMPLEMENTATION.md).
+
 ## Путь данных
 
 ```text
@@ -68,6 +70,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 Повторяющиеся атрибуты и элементы сохраняют исходный порядок. Дубли, неизвестные NLA, userdata, вложенные descriptions/expressions, неподдержанные `KEY_END`, неизвестные flags, oversized values и превышение лимита помечают запись/подсистему PARTIAL/OPAQUE. Исходные datagrams остаются только в агентском capture; API получает ограниченную typed projection. Вердикт-коды и ссылки verdict-map сохраняются в пределах типов decoder, но фактический поток правил/цепочек и полная NAT/verdict семантика не вычисляются.
 
 Полное семантическое представление выражений, NAT, verdict graph, counters и stateful objects всё ещё отсутствует. Эти конструкции обозначаются OPAQUE; subsystem и общий snapshot получают PARTIAL. Отображение kind `set_or_map`/`map` остаётся классификацией по доступным SET attributes и не заменяет полный map semantics.
+
+Версия 0.3.31 добавляет ограниченную структурную проекцию nftables `rt` для Linux v6.12 keys `classid`, `nexthop4`, `nexthop6`, `tcpmss` и `xfrm`. Проверяются BE32 `KEY`/`DREG`, дубликаты, обязательность полей, неизвестные NLA и длина результата относительно register window. Содержимое регистров и фактический маршрут не вычисляются. Fixtures, browser tests и CI прошли; локальные live reads и native oracle вернули `PermissionDenied`, поэтому runtime projection не подтверждена. См. [FR-02 rt report](FR02_RT_IMPLEMENTATION.md).
 
 ## Включение для локальной разработки
 

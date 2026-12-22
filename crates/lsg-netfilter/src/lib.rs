@@ -814,6 +814,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("byteorder", "byteorder") => {
                 projection_complete &= project_byteorder_expression(values, &mut attributes);
             }
+            ("rt", "rt") => {
+                projection_complete &= project_rt_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2362,6 +2365,85 @@ fn byteorder_register_window_is_valid(register: Register, length: u32) -> bool {
         _ => return false,
     };
     internal_index * 4 + length <= REGISTER_BANK_BYTES
+}
+
+fn project_rt_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_rt_dump emits KEY and DREG as network-order U32.
+    // The result is structural metadata only; register contents are unknown.
+    const DREG: u16 = 1;
+    const KEY: u16 = 2;
+    const KEY_CLASSID: u32 = 0;
+    const KEY_NEXTHOP4: u32 = 1;
+    const KEY_NEXTHOP6: u32 = 2;
+    const KEY_TCPMSS: u32 = 3;
+    const KEY_XFRM: u32 = 4;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 3];
+    let mut register = None;
+    let mut key = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (DREG..=KEY).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            DREG => {
+                register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "destination_register",
+                    register.map(format_register),
+                    register.is_some_and(payload_register_id_supported),
+                )
+            }
+            KEY => {
+                key = read_nla_be_u32(value);
+                let text = key.map(|number| match number {
+                    KEY_CLASSID => "classid (0)".to_owned(),
+                    KEY_NEXTHOP4 => "nexthop4 (1)".to_owned(),
+                    KEY_NEXTHOP6 => "nexthop6 (2)".to_owned(),
+                    KEY_TCPMSS => "tcpmss (3)".to_owned(),
+                    KEY_XFRM => "xfrm (4)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                ("key", text, key.is_some_and(|number| number <= KEY_XFRM))
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[DREG as usize] && seen[KEY as usize];
+    let result_length = match key {
+        Some(KEY_CLASSID | KEY_NEXTHOP4) => Some(4),
+        Some(KEY_NEXTHOP6) => Some(16),
+        Some(KEY_TCPMSS) => Some(2),
+        Some(KEY_XFRM) => Some(1),
+        _ => None,
+    };
+    let Some(result_length) = result_length else {
+        return false;
+    };
+    let Some(register) = register else {
+        return false;
+    };
+    let fits = payload_register_fits(register, result_length);
+    complete &= fits;
+    if !fits {
+        mark_expression_attribute_unrecognized(output, DREG);
+    }
+    complete
 }
 
 fn project_exthdr_expression(
@@ -4443,6 +4525,104 @@ mod tests {
             0x1020_3040
         );
         assert_eq!(request[16], u8::from(NetfilterProtoFamily::IPv6));
+    }
+
+    #[test]
+    fn rt_expression_projects_known_keys_and_validates_result_register_windows() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let names = [
+            "classid (0)",
+            "nexthop4 (1)",
+            "nexthop6 (2)",
+            "tcpmss (3)",
+            "xfrm (4)",
+        ];
+
+        for (key, expected_name) in names.into_iter().enumerate() {
+            let register = if key == 2 { 8 } else { 1 };
+            let projection = project_expression(
+                "rt".into(),
+                &Expressions::Other {
+                    expression_type: "rt".into(),
+                    attributes: vec![be32(2, key as u32), be32(1, register)],
+                },
+            );
+            assert!(projection.decoded, "{projection:?}");
+            assert_eq!(projection.attributes[0].field, "key");
+            assert_eq!(
+                projection.attributes[0].value.as_deref(),
+                Some(expected_name)
+            );
+            assert_eq!(projection.attributes[1].field, "destination_register");
+        }
+
+        // The last 32-bit register fits a 32-bit result, but not an IPv6
+        // address. This does not infer the route or the value written there.
+        let edge_ipv4 = project_expression(
+            "rt".into(),
+            &Expressions::Other {
+                expression_type: "rt".into(),
+                attributes: vec![be32(1, 23), be32(2, 1)],
+            },
+        );
+        assert!(edge_ipv4.decoded, "{edge_ipv4:?}");
+
+        let overflow_ipv6 = project_expression(
+            "rt".into(),
+            &Expressions::Other {
+                expression_type: "rt".into(),
+                attributes: vec![be32(1, 23), be32(2, 2)],
+            },
+        );
+        assert!(!overflow_ipv6.decoded);
+        assert!(!overflow_ipv6.attributes[0].recognized);
+    }
+
+    #[test]
+    fn rt_expression_rejects_unknown_duplicate_malformed_and_missing_fields() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "rt".into(),
+                &Expressions::Other {
+                    expression_type: "rt".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid = || vec![be32(1, 1), be32(2, 2)];
+
+        assert!(!project(vec![be32(2, 2)]).decoded);
+
+        let mut duplicate = valid();
+        duplicate.push(be32(2, 1));
+        assert!(!project(duplicate).decoded);
+
+        let mut unknown = valid();
+        unknown.push(DefaultNla::new(99, vec![0xaa]));
+        let unknown = project(unknown);
+        assert!(!unknown.decoded);
+        assert_eq!(unknown.attributes.last().unwrap().value, None);
+        assert!(!unknown.attributes.last().unwrap().recognized);
+
+        assert!(
+            !project(vec![
+                DefaultNla::new(1, 1_u32.to_be_bytes().to_vec()),
+                be32(2, 2),
+            ])
+            .decoded
+        );
+        assert!(!project(vec![be32(1, 1), DefaultNla::new(2, vec![0, 0])]).decoded);
+        let unknown_key = project(vec![be32(1, 1), be32(2, 99)]);
+        assert!(!unknown_key.decoded);
+        assert_eq!(
+            unknown_key.attributes[1].value.as_deref(),
+            Some("unknown (99)")
+        );
     }
 
     #[test]

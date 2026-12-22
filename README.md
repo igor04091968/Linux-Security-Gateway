@@ -2,7 +2,7 @@
 
 Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и allowlist dump запросов `NETLINK_ROUTE` и `NETLINK_NETFILTER` в текущем network namespace. Изменяющих сетевых операций нет.
 
-Текущая версия workspace — 0.3.30. Read-only nftables Discovery структурно проецирует ограниченный набор выражений, включая `exthdr`; неподдерживаемая семантика остаётся `OPAQUE/PARTIAL`. Полный release scope пока PARTIAL; live Netfilter на машине разработки может быть недоступен по правам. См. [roadmap](ROADMAP.md), [матрицу готовности](RELEASE_READINESS_MATRIX.md) и [отчёт exthdr](FR02_EXTHDR_IMPLEMENTATION.md).
+Текущая версия workspace — 0.3.31. Read-only nftables Discovery структурно проецирует ограниченный набор выражений, включая `rt` и `exthdr`; неподдерживаемая семантика остаётся `OPAQUE/PARTIAL`. Полный release scope пока PARTIAL; live Netfilter на машине разработки может быть недоступен по правам. См. [roadmap](ROADMAP.md), [матрицу готовности](RELEASE_READINESS_MATRIX.md), [отчёт rt](FR02_RT_IMPLEMENTATION.md) и [отчёт exthdr](FR02_EXTHDR_IMPLEMENTATION.md).
 
 ## Запуск
 
