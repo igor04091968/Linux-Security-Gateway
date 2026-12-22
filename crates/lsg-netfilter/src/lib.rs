@@ -826,6 +826,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("synproxy", "synproxy") => {
                 projection_complete &= project_synproxy_expression(values, &mut attributes);
             }
+            ("tproxy", "tproxy") => {
+                projection_complete &= project_tproxy_expression(values, &mut attributes);
+            }
             ("exthdr", "exthdr") => {
                 projection_complete &= project_exthdr_expression(values, &mut attributes);
             }
@@ -2783,6 +2786,104 @@ fn project_synproxy_expression(
     }
 
     complete &= seen[MSS as usize] && seen[WSCALE as usize] && seen[FLAGS as usize];
+    complete
+}
+
+fn project_tproxy_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_tproxy_dump emits FAMILY and the optional register IDs
+    // as BE32. Address and port values stay in packet registers and are not
+    // available to this inventory projection.
+    const FAMILY: u16 = 1;
+    const REG_ADDR: u16 = 2;
+    const REG_PORT: u16 = 3;
+    const NFPROTO_UNSPEC: u32 = 0;
+    const NFPROTO_IPV4: u32 = 2;
+    const NFPROTO_IPV6: u32 = 10;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 4];
+    let mut family = None;
+    let mut address_register = None;
+    let mut port_register = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (FAMILY..=REG_PORT).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+
+        let (field, text, valid) = match kind {
+            FAMILY => {
+                family = read_nla_be_u32(value);
+                let text = family.map(|number| match number {
+                    NFPROTO_UNSPEC => "unspec (0)".to_owned(),
+                    NFPROTO_IPV4 => "ipv4 (2)".to_owned(),
+                    NFPROTO_IPV6 => "ipv6 (10)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "family",
+                    text,
+                    family.is_some_and(|number| {
+                        matches!(number, NFPROTO_UNSPEC | NFPROTO_IPV4 | NFPROTO_IPV6)
+                    }),
+                )
+            }
+            REG_ADDR => {
+                address_register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "address_register",
+                    address_register.map(format_register),
+                    address_register.is_some_and(payload_register_id_supported),
+                )
+            }
+            REG_PORT => {
+                port_register = read_nla_be_u32(value).map(Register::from);
+                (
+                    "port_register",
+                    port_register.map(format_register),
+                    port_register.is_some_and(payload_register_id_supported),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+        let valid = valid && !duplicate && raw_kind == (kind | NLA_F_NET_BYTEORDER);
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[FAMILY as usize]
+        && family.is_some()
+        && (seen[REG_ADDR as usize] || seen[REG_PORT as usize]);
+
+    if family == Some(NFPROTO_UNSPEC) && address_register.is_some() {
+        complete = false;
+        mark_expression_attribute_unrecognized(output, REG_ADDR);
+    }
+    if let Some(register) = address_register {
+        let address_len = match family {
+            Some(NFPROTO_IPV4) => Some(4),
+            Some(NFPROTO_IPV6) => Some(16),
+            _ => None,
+        };
+        if !address_len.is_some_and(|len| payload_register_fits(register, len)) {
+            complete = false;
+            mark_expression_attribute_unrecognized(output, REG_ADDR);
+        }
+    }
+    if port_register.is_some_and(|register| !payload_register_fits(register, 2)) {
+        complete = false;
+        mark_expression_attribute_unrecognized(output, REG_PORT);
+    }
+
     complete
 }
 
@@ -5255,6 +5356,86 @@ mod tests {
         let mut bad_wscale_width = valid();
         bad_wscale_width[1] = DefaultNla::new(2, vec![1, 2]);
         assert!(!project(bad_wscale_width).decoded);
+    }
+
+    #[test]
+    fn tproxy_expression_projects_ipv4_ipv6_and_unspecified_port_modes() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "tproxy".into(),
+                &Expressions::Other {
+                    expression_type: "tproxy".into(),
+                    attributes,
+                },
+            )
+        };
+
+        let ipv4 = project(vec![be32(1, 2), be32(2, 8), be32(3, 12)]);
+        assert!(ipv4.decoded, "{ipv4:?}");
+        assert_eq!(ipv4.attributes[0].field, "family");
+        assert_eq!(ipv4.attributes[0].value.as_deref(), Some("ipv4 (2)"));
+        assert_eq!(ipv4.attributes[1].field, "address_register");
+        assert_eq!(ipv4.attributes[2].field, "port_register");
+
+        let ipv6 = project(vec![be32(1, 10), be32(2, 8), be32(3, 12)]);
+        assert!(ipv6.decoded, "{ipv6:?}");
+        assert_eq!(ipv6.attributes[0].value.as_deref(), Some("ipv6 (10)"));
+
+        let unspecified_port_only = project(vec![be32(1, 0), be32(3, 1)]);
+        assert!(unspecified_port_only.decoded, "{unspecified_port_only:?}");
+        assert_eq!(
+            unspecified_port_only.attributes[0].value.as_deref(),
+            Some("unspec (0)")
+        );
+    }
+
+    #[test]
+    fn tproxy_expression_rejects_invalid_families_registers_and_attributes() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "tproxy".into(),
+                &Expressions::Other {
+                    expression_type: "tproxy".into(),
+                    attributes,
+                },
+            )
+        };
+        let valid = || vec![be32(1, 2), be32(2, 8), be32(3, 12)];
+
+        assert!(!project(vec![be32(1, 2)]).decoded);
+        assert!(!project(vec![be32(2, 8)]).decoded);
+        assert!(!project(vec![be32(1, 42), be32(3, 12)]).decoded);
+        assert!(!project(vec![be32(1, 0), be32(2, 8)]).decoded);
+
+        let mut duplicate = valid();
+        duplicate.push(be32(1, 2));
+        assert!(!project(duplicate).decoded);
+
+        let mut unknown = valid();
+        unknown.push(DefaultNla::new(99, vec![0xaa]));
+        assert!(!project(unknown).decoded);
+
+        let mut bad_byteorder = valid();
+        bad_byteorder[0] = DefaultNla::new(1, 2_u32.to_be_bytes().to_vec());
+        assert!(!project(bad_byteorder).decoded);
+
+        let mut malformed_width = valid();
+        malformed_width[2] = DefaultNla::new(3 | NLA_F_NET_BYTEORDER, vec![0, 1]);
+        assert!(!project(malformed_width).decoded);
+
+        let invalid_ipv6_address_window = project(vec![be32(1, 10), be32(2, 21), be32(3, 12)]);
+        assert!(!invalid_ipv6_address_window.decoded);
+        assert!(!invalid_ipv6_address_window.attributes[1].recognized);
+
+        let invalid_port_window = project(vec![be32(1, 2), be32(2, 8), be32(3, 24)]);
+        assert!(!invalid_port_window.decoded);
+        assert!(!invalid_port_window.attributes[2].recognized);
     }
 
     #[test]
