@@ -8,6 +8,8 @@
 
 Версия 0.3.28 добавляет bounded projection `payload` по Linux v6.12 UAPI и `nft_payload.c`. Требуются base, offset, length и ровно один register mode; transfer длиной 1–255 должен помещаться в register window. Неизвестные enum, дубликаты, невалидные регистры/диапазоны, конфликт режимов и неверные SCTP selectors оставляют expression OPAQUE/PARTIAL. Проектор сохраняет checksum metadata, но не читает packet bytes и не вычисляет поведение правила. Исходный NLA остаётся в raw snapshot агента. См. [FR-02 payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
 
+Версия 0.3.30 добавляет bounded `exthdr` projection по Linux v6.12 `nft_exthdr.c` и UAPI. Поддерживается структурное отображение IPv6 extension header, IPv4 option, TCP option read/set/strip, SCTP chunk и DCCP option. Проверяются порядок, дубликаты, обязательные поля, byte-order flags, operation/flag значения, поддерживаемые IPv4 option types и границы регистров. Для TCP strip принимается kernel dump с нулевыми common-полями без регистров. Неизвестные и malformed поля остаются `OPAQUE/PARTIAL`; содержимое пакета и поведение правила не интерпретируются. IPC v8 и общий raw-first transport не менялись. См. [FR-02 exthdr report](FR02_EXTHDR_IMPLEMENTATION.md).
+
 ## Путь данных
 
 ```text

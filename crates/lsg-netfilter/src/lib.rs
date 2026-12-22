@@ -814,6 +814,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("byteorder", "byteorder") => {
                 projection_complete &= project_byteorder_expression(values, &mut attributes);
             }
+            ("exthdr", "exthdr") => {
+                projection_complete &= project_exthdr_expression(values, &mut attributes);
+            }
             ("counter", "counter") => {
                 projection_complete &= project_counter_expression(values, &mut attributes);
             }
@@ -2359,6 +2362,221 @@ fn byteorder_register_window_is_valid(register: Register, length: u32) -> bool {
         _ => return false,
     };
     internal_index * 4 + length <= REGISTER_BANK_BYTES
+}
+
+fn project_exthdr_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    // Linux v6.12 nft_exthdr_dump_common emits TYPE as U8 and OFFSET/LEN/
+    // FLAGS/OP as network-order U32. Register IDs are BE32. Preserve these
+    // as structure only; never read packet bytes or infer rule behavior.
+    const DREG: u16 = 1;
+    const TYPE: u16 = 2;
+    const OFFSET: u16 = 3;
+    const LEN: u16 = 4;
+    const FLAGS: u16 = 5;
+    const OP: u16 = 6;
+    const SREG: u16 = 7;
+    const FLAG_PRESENT: u32 = 1;
+    const OP_IPV6: u32 = 0;
+    const OP_TCP_OPTIONS: u32 = 1;
+    const OP_IPV4: u32 = 2;
+    const OP_SCTP: u32 = 3;
+    const OP_DCCP: u32 = 4;
+
+    let mut complete = values.len() <= MAX_EXPRESSION_ATTRIBUTES;
+    let mut seen = [false; 8];
+    let mut destination = None;
+    let mut source = None;
+    let mut header_type = None;
+    let mut offset = None;
+    let mut length = None;
+    let mut flags = None;
+    let mut operation = None;
+
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        let raw_kind = value.kind();
+        let kind = raw_kind & NLA_TYPE_MASK;
+        let duplicate = if (DREG..=SREG).contains(&kind) {
+            let duplicate = seen[kind as usize];
+            seen[kind as usize] = true;
+            duplicate
+        } else {
+            false
+        };
+        let (field, text, valid) = match kind {
+            DREG | SREG => {
+                let register = read_nla_be_u32(value).map(Register::from);
+                if kind == DREG {
+                    destination = register;
+                } else {
+                    source = register;
+                }
+                let field = if kind == DREG {
+                    "destination_register"
+                } else {
+                    "source_register"
+                };
+                (
+                    field,
+                    register.map(format_register),
+                    register.is_some_and(payload_register_id_supported),
+                )
+            }
+            TYPE => {
+                header_type = read_nla_u8(value);
+                (
+                    "header_type",
+                    header_type.map(|number| number.to_string()),
+                    header_type.is_some(),
+                )
+            }
+            OFFSET => {
+                offset = read_nla_be_u32(value);
+                (
+                    "offset",
+                    offset.map(|number| number.to_string()),
+                    offset.is_some_and(|number| number <= u8::MAX as u32),
+                )
+            }
+            LEN => {
+                length = read_nla_be_u32(value);
+                (
+                    "length",
+                    length.map(|number| number.to_string()),
+                    length.is_some_and(|number| number <= u8::MAX as u32),
+                )
+            }
+            FLAGS => {
+                flags = read_nla_be_u32(value);
+                let text = flags.map(|number| {
+                    if number & FLAG_PRESENT != 0 {
+                        format!("0x{number:08x} (present)")
+                    } else {
+                        format!("0x{number:08x}")
+                    }
+                });
+                (
+                    "flags",
+                    text,
+                    flags.is_some_and(|number| number & !FLAG_PRESENT == 0),
+                )
+            }
+            OP => {
+                operation = read_nla_be_u32(value);
+                let text = operation.map(|number| match number {
+                    OP_IPV6 => "ipv6 (0)".to_owned(),
+                    OP_TCP_OPTIONS => "tcp_options (1)".to_owned(),
+                    OP_IPV4 => "ipv4 (2)".to_owned(),
+                    OP_SCTP => "sctp (3)".to_owned(),
+                    OP_DCCP => "dccp (4)".to_owned(),
+                    other => format!("unknown ({other})"),
+                });
+                (
+                    "operation",
+                    text,
+                    operation.is_some_and(|number| number <= OP_DCCP),
+                )
+            }
+            _ => ("unknown", None, false),
+        };
+
+        let expected_kind = if kind == TYPE {
+            kind
+        } else {
+            kind | NLA_F_NET_BYTEORDER
+        };
+        let valid = valid && !duplicate && raw_kind == expected_kind;
+        complete &= push_expr_attribute(output, raw_kind, field, text, valid);
+        complete &= valid;
+    }
+
+    complete &= seen[TYPE as usize]
+        && seen[OFFSET as usize]
+        && seen[LEN as usize]
+        && seen[FLAGS as usize]
+        && seen[OP as usize];
+
+    let Some(op) = operation else {
+        return false;
+    };
+    let is_tcp_option = op == OP_TCP_OPTIONS;
+    let is_tcp_set = is_tcp_option && source.is_some() && destination.is_none();
+    let is_tcp_strip = is_tcp_option && source.is_none() && destination.is_none();
+    let register_mode_valid =
+        (destination.is_some() && source.is_none()) || is_tcp_set || is_tcp_strip;
+    complete &= register_mode_valid;
+    if !register_mode_valid {
+        if destination.is_some() {
+            mark_expression_attribute_unrecognized(output, DREG);
+        }
+        if source.is_some() {
+            mark_expression_attribute_unrecognized(output, SREG);
+        }
+    }
+
+    let ipv4_type_supported = header_type.is_some_and(|number| {
+        matches!(number, 7 | 131 | 137 | 148) // RR, LSRR, SSRR, Router Alert
+    });
+    if op == OP_IPV4 && !ipv4_type_supported {
+        complete = false;
+        mark_expression_attribute_unrecognized(output, TYPE);
+    }
+
+    if let Some(number) = flags {
+        if op == OP_DCCP && number & FLAG_PRESENT == 0 {
+            complete = false;
+            mark_expression_attribute_unrecognized(output, FLAGS);
+        }
+        if is_tcp_set && number != 0 {
+            complete = false;
+            mark_expression_attribute_unrecognized(output, FLAGS);
+        }
+        // The strip dumper serializes its zero-initialized common fields even
+        // though the expression initializer rejects those fields on input.
+        if is_tcp_strip && (number != 0 || offset != Some(0) || length != Some(0)) {
+            complete = false;
+            for kind in [OFFSET, LEN, FLAGS] {
+                mark_expression_attribute_unrecognized(output, kind);
+            }
+        }
+    }
+
+    if is_tcp_set {
+        let valid = offset.is_some_and(|number| (2..=u8::MAX as u32).contains(&number))
+            && length.is_some_and(|number| matches!(number, 2 | 4));
+        complete &= valid;
+        if !valid {
+            mark_expression_attribute_unrecognized(output, OFFSET);
+            mark_expression_attribute_unrecognized(output, LEN);
+        }
+    } else if !is_tcp_strip {
+        let valid_length = length.is_some_and(|number| (1..=u8::MAX as u32).contains(&number));
+        complete &= valid_length;
+        if !valid_length {
+            mark_expression_attribute_unrecognized(output, LEN);
+        }
+        if let (Some(register), Some(number)) = (destination, length) {
+            let fits = payload_register_fits(register, number);
+            complete &= fits;
+            if !fits {
+                mark_expression_attribute_unrecognized(output, DREG);
+            }
+        }
+    }
+
+    if is_tcp_set {
+        if let (Some(register), Some(number)) = (source, length) {
+            let fits = payload_register_fits(register, number);
+            complete &= fits;
+            if !fits {
+                mark_expression_attribute_unrecognized(output, SREG);
+            }
+        }
+    }
+
+    complete
 }
 
 fn nat_range_flags_text(flags: u32) -> String {
@@ -4225,6 +4443,236 @@ mod tests {
             0x1020_3040
         );
         assert_eq!(request[16], u8::from(NetfilterProtoFamily::IPv6));
+    }
+
+    #[test]
+    fn exthdr_expression_projects_ipv4_ipv6_tcp_sctp_dccp_and_strip_modes() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let project = |attributes| {
+            project_expression(
+                "exthdr".into(),
+                &Expressions::Other {
+                    expression_type: "exthdr".into(),
+                    attributes,
+                },
+            )
+        };
+
+        let ipv6 = project(vec![
+            be32(1, 1),
+            DefaultNla::new(2, vec![43]),
+            be32(3, 0),
+            be32(4, 4),
+            be32(5, 0),
+            be32(6, 0),
+        ]);
+        assert!(ipv6.decoded, "{ipv6:?}");
+        assert_eq!(ipv6.attributes[1].field, "header_type");
+        assert_eq!(ipv6.attributes[1].value.as_deref(), Some("43"));
+        assert_eq!(ipv6.attributes[5].value.as_deref(), Some("ipv6 (0)"));
+
+        let tcp_presence = project(vec![
+            be32(1, 8),
+            DefaultNla::new(2, vec![2]),
+            be32(3, 2),
+            be32(4, 4),
+            be32(5, 1),
+            be32(6, 1),
+        ]);
+        assert!(tcp_presence.decoded, "{tcp_presence:?}");
+        assert_eq!(
+            tcp_presence.attributes[4].value.as_deref(),
+            Some("0x00000001 (present)")
+        );
+        assert_eq!(
+            tcp_presence.attributes[5].value.as_deref(),
+            Some("tcp_options (1)")
+        );
+
+        let ipv4 = project(vec![
+            be32(1, 1),
+            DefaultNla::new(2, vec![148]),
+            be32(3, 0),
+            be32(4, 4),
+            be32(5, 0),
+            be32(6, 2),
+        ]);
+        assert!(ipv4.decoded, "{ipv4:?}");
+
+        for operation in [3_u32, 4] {
+            let selector = project(vec![
+                be32(1, 1),
+                DefaultNla::new(2, vec![7]),
+                be32(3, 0),
+                be32(4, 1),
+                be32(5, 1),
+                be32(6, operation),
+            ]);
+            assert!(selector.decoded, "{selector:?}");
+        }
+
+        let tcp_set = project(vec![
+            be32(7, 8),
+            DefaultNla::new(2, vec![8]),
+            be32(3, 2),
+            be32(4, 2),
+            be32(5, 0),
+            be32(6, 1),
+        ]);
+        assert!(tcp_set.decoded, "{tcp_set:?}");
+        assert_eq!(tcp_set.attributes[0].field, "source_register");
+
+        // Linux v6.12's strip dump emits common fields with zero values even
+        // though those fields are not accepted in the expression initializer.
+        let tcp_strip = project(vec![
+            DefaultNla::new(2, vec![8]),
+            be32(3, 0),
+            be32(4, 0),
+            be32(5, 0),
+            be32(6, 1),
+        ]);
+        assert!(tcp_strip.decoded, "{tcp_strip:?}");
+    }
+
+    #[test]
+    fn exthdr_expression_rejects_malformed_duplicate_unknown_and_incompatible_fields() {
+        let be32 = |kind: u16, value: u32| {
+            DefaultNla::new(kind | NLA_F_NET_BYTEORDER, value.to_be_bytes().to_vec())
+        };
+        let valid_ipv6 = || {
+            vec![
+                be32(1, 1),
+                DefaultNla::new(2, vec![43]),
+                be32(3, 0),
+                be32(4, 4),
+                be32(5, 0),
+                be32(6, 0),
+            ]
+        };
+        let project = |attributes| {
+            project_expression(
+                "exthdr".into(),
+                &Expressions::Other {
+                    expression_type: "exthdr".into(),
+                    attributes,
+                },
+            )
+        };
+
+        let mut duplicate = valid_ipv6();
+        duplicate.push(be32(1, 2));
+        let duplicate = project(duplicate);
+        assert!(!duplicate.decoded);
+        assert!(!duplicate.attributes.last().unwrap().recognized);
+
+        let unknown = project({
+            let mut attributes = valid_ipv6();
+            attributes.push(DefaultNla::new(99, vec![1, 2, 3]));
+            attributes
+        });
+        assert!(!unknown.decoded);
+        assert!(!unknown.attributes.last().unwrap().recognized);
+        assert_eq!(unknown.attributes.last().unwrap().value, None);
+
+        let wrong_byte_order = project({
+            let mut attributes = valid_ipv6();
+            attributes[2] = DefaultNla::new(3, 0_u32.to_be_bytes().to_vec());
+            attributes
+        });
+        assert!(!wrong_byte_order.decoded);
+        assert!(!wrong_byte_order.attributes[2].recognized);
+
+        let malformed_width = project({
+            let mut attributes = valid_ipv6();
+            attributes[1] = DefaultNla::new(2, vec![0, 43]);
+            attributes
+        });
+        assert!(!malformed_width.decoded);
+        assert!(!malformed_width.attributes[1].recognized);
+
+        for invalid_length in [0_u32, 256] {
+            let invalid = project({
+                let mut attributes = valid_ipv6();
+                attributes[3] = be32(4, invalid_length);
+                attributes
+            });
+            assert!(!invalid.decoded);
+            assert!(!invalid.attributes[3].recognized);
+        }
+
+        let unknown_operation = project({
+            let mut attributes = valid_ipv6();
+            attributes[5] = be32(6, 99);
+            attributes
+        });
+        assert!(!unknown_operation.decoded);
+        assert!(!unknown_operation.attributes[5].recognized);
+
+        let ipv4_unknown_option = project({
+            let mut attributes = valid_ipv6();
+            attributes[1] = DefaultNla::new(2, vec![1]);
+            attributes[5] = be32(6, 2);
+            attributes
+        });
+        assert!(!ipv4_unknown_option.decoded);
+        assert!(!ipv4_unknown_option.attributes[1].recognized);
+
+        let unsupported_flags = project({
+            let mut attributes = valid_ipv6();
+            attributes[4] = be32(5, 2);
+            attributes
+        });
+        assert!(!unsupported_flags.decoded);
+        assert!(!unsupported_flags.attributes[4].recognized);
+
+        let tcp_set_bad_length = project(vec![
+            be32(7, 8),
+            DefaultNla::new(2, vec![8]),
+            be32(3, 1),
+            be32(4, 3),
+            be32(5, 0),
+            be32(6, 1),
+        ]);
+        assert!(!tcp_set_bad_length.decoded);
+        assert!(!tcp_set_bad_length.attributes[2].recognized);
+        assert!(!tcp_set_bad_length.attributes[3].recognized);
+
+        let dccp_missing_present = project({
+            let mut attributes = valid_ipv6();
+            attributes[5] = be32(6, 4);
+            attributes
+        });
+        assert!(!dccp_missing_present.decoded);
+        assert!(!dccp_missing_present.attributes[4].recognized);
+
+        let register_overflow = project({
+            let mut attributes = valid_ipv6();
+            attributes[0] = be32(1, 23);
+            attributes[3] = be32(4, 8);
+            attributes
+        });
+        assert!(!register_overflow.decoded);
+        assert!(!register_overflow.attributes[0].recognized);
+
+        let both_register_modes = project({
+            let mut attributes = valid_ipv6();
+            attributes.push(be32(7, 8));
+            attributes
+        });
+        assert!(!both_register_modes.decoded);
+        assert!(!both_register_modes.attributes[0].recognized);
+        assert!(!both_register_modes.attributes.last().unwrap().recognized);
+
+        let flags_kind = 5 | NLA_F_NET_BYTEORDER;
+        let missing_required = project(
+            valid_ipv6()
+                .into_iter()
+                .filter(|value| value.kind() != flags_kind)
+                .collect(),
+        );
+        assert!(!missing_required.decoded);
     }
 
     #[test]

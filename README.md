@@ -2,6 +2,8 @@
 
 Локальный standalone foundation для Linux Security Gateway. Backend — Rust/Axum/Tokio, интерфейс — Leptos/WASM. По умолчанию сбор реальных сетевых данных выключен. Явный режим LOCAL READ-ONLY использует отдельный непривилегированный агент и allowlist dump запросов `NETLINK_ROUTE` и `NETLINK_NETFILTER` в текущем network namespace. Изменяющих сетевых операций нет.
 
+Текущая версия workspace — 0.3.30. Read-only nftables Discovery структурно проецирует ограниченный набор выражений, включая `exthdr`; неподдерживаемая семантика остаётся `OPAQUE/PARTIAL`. Полный release scope пока PARTIAL; live Netfilter на машине разработки может быть недоступен по правам. См. [roadmap](ROADMAP.md), [матрицу готовности](RELEASE_READINESS_MATRIX.md) и [отчёт exthdr](FR02_EXTHDR_IMPLEMENTATION.md).
+
 ## Запуск
 
 Закреплены Rust `1.95.0`, Axum `0.8.9`, Tokio `1.54.2`, Leptos `0.8.23`, SQLx `0.9.1`, `libsqlite3-sys 0.39.1`, Argon2 `0.5.3` и rustls через `axum-server 0.8.0`. Для WASM нужны target `wasm32-unknown-unknown` и Trunk `0.21.14`; браузерные проверки используют Node.js и локальный Chromium. Системные пакеты проект не устанавливает.
