@@ -16,6 +16,6 @@ Supported target families are `unspec`, IPv4 and IPv6. Linux requires at least a
 - Full `scripts/ci.sh` exited 0 with 190 Rust tests. Fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression passed.
 - `cargo audit` found no known vulnerable dependencies. It retained the existing warning for unmaintained transitive `paste 1.0.15` (`RUSTSEC-2024-0436`).
 - Ten sequential local nftables and ten conntrack API reads returned structured `PermissionDenied`. The independent nftables oracle also returned `PermissionDenied`; the conntrack oracle was unavailable. No live `tproxy` projection was received.
-- CI's package validation passed on the dirty development tree. Clean-source package and SBOM hashes will be recorded after the documentation commit.
+- A clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from documentation commit `f8fad9e0c070fd1565176c3c9a33ec40c8001a52`; the manifest records `source_tree_dirty=false`. DEB SHA-256: `7ab71076c71616c57f5afc44251625e1b0a0be237984824f48542243326e5651`; SPDX SBOM SHA-256: `46881992162ea02de9a68eb877f56223e08a00175948dfe242bbc41a3bef78b6`. `SHA256SUMS` and DEB metadata verified. Package is unsigned and uninstalled.
 
 No packet data is read or evaluated and no rule is applied. No system, Netfilter or network state was changed. FR-02 and Release Candidate acceptance remain PARTIAL.

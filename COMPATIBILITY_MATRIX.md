@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.35 CI package validation passed; clean-source DEB/SBOM will be assembled from the final documentation commit.|CI package metadata and systemd units validated; package remains unsigned and uninstalled|
+|Ubuntu 24.04, amd64, local developer account|Clean-source 0.3.35 DEB/SBOM from `f8fad9e0c070fd1565176c3c9a33ec40c8001a52`; manifest `source_tree_dirty=false`; DEB SHA-256 `7ab71076c71616c57f5afc44251625e1b0a0be237984824f48542243326e5651`; SPDX SBOM SHA-256 `46881992162ea02de9a68eb877f56223e08a00175948dfe242bbc41a3bef78b6`; `SHA256SUMS` and package metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `tproxy` projection|PASS in full CI; synthetic screenshots at `docs/evidence/nftables-tproxy-synthetic-*`|
