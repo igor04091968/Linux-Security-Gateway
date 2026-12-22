@@ -2,7 +2,7 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|Clean-source 0.3.36 DEB/SBOM from `ea2940456c53a3ebb1869246708210eae11532f9`; manifest `source_tree_dirty=false`; DEB SHA-256 `9f22a0c3467d4da49dc8a777d012a7dddde14c044e2d097ef4f779d6c1617353`; SPDX SBOM SHA-256 `bbd394a08657cb44c9b4c714b9263c69c1783bf9a9d1f88b6d7395283f3163b1`; `SHA256SUMS` and package metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|Clean-source 0.3.37 DEB/SBOM from `93ed906f57e4cac6cc40c44b99ec06b25eae67b3`; manifest `source_tree_dirty=false`; DEB SHA-256 `66af822d9e8a7bbb2902bded9bf1cfd461456de3845e116ec826b8df2322de48`; SPDX SBOM SHA-256 `f878087598463bc438ac8e5aaa59f394775b0e87887b07e3af8b3fab6eb21b31`; `SHA256SUMS` and package metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
 |Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `dup` projection|PASS in full 0.3.37 CI; screenshots at `docs/evidence/nftables-dup-synthetic-*`|

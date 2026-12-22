@@ -14,6 +14,6 @@ The projection covers Linux v6.12 `NFTA_DUP_SREG_ADDR` and `NFTA_DUP_SREG_DEV`. 
 - Synthetic browser verification passed at 1440×900 and 390×844. Evidence: [`desktop`](docs/evidence/nftables-dup-synthetic-1440x900.png), [`mobile`](docs/evidence/nftables-dup-synthetic-390x844.png).
 - Ten local nftables API cycles returned structured `PermissionDenied`; the independent nftables oracle was also denied. Ten conntrack API cycles returned structured `PermissionDenied`; its independent oracle was unavailable. These checks verify the denied-read path only.
 - `cargo audit` reported no known vulnerable dependencies and retained the existing allowed `paste 1.0.15` unmaintained-crate warning (`RUSTSEC-2024-0436`).
-- CI package metadata validation passed. The clean-source package/SBOM will be rebuilt from the documentation commit and recorded in the compatibility matrix.
+- A clean-source Ubuntu 24.04 amd64 DEB/SBOM was built from documentation commit `93ed906f57e4cac6cc40c44b99ec06b25eae67b3`; `source_tree_dirty=false`. DEB SHA-256: `66af822d9e8a7bbb2902bded9bf1cfd461456de3845e116ec826b8df2322de48`; SPDX SBOM SHA-256: `f878087598463bc438ac8e5aaa59f394775b0e87887b07e3af8b3fab6eb21b31`. `SHA256SUMS` and package metadata/systemd validation passed. Package is unsigned and uninstalled.
 
 No firewall, network, namespace, service, or host configuration was changed. FR-02 and Release Candidate acceptance remain PARTIAL.
