@@ -79,6 +79,8 @@ API/UI получают kind, family, таблицу/цепочку/имя, deci
 
 Версия 0.3.34 добавляет bounded structural projection nftables `synproxy` по Linux v6.12: BE16 MSS, U8 window scale и BE32 flags. Все dump-поля обязательны; unknown bits за пределами `MSS`, `WSCALE`, `SACK_PERM` и `TIMESTAMP` оставляют projection неполной. Данные описывают параметры ruleset, не runtime обработку пакетов. См. [FR-02 synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md).
 
+Версия 0.3.35 добавляет bounded structural projection `tproxy` по Linux v6.12. Target family и optional address/port register IDs читаются как BE32; поддерживаются `unspec`, IPv4 и IPv6. Проверяются обязательная комбинация family/registers, запрет address register для `unspec` и 4/16/2-byte register windows. Значения registers, enclosing rule family и hook semantics не вычисляются. См. [FR-02 tproxy report](FR02_TPROXY_IMPLEMENTATION.md).
+
 ## Включение для локальной разработки
 
 ```sh

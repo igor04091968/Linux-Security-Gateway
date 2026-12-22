@@ -1,3 +1,7 @@
+# LSG 0.3.35 — nftables `tproxy` projection
+
+Adds bounded read-only projection for the `tproxy` target family and optional address/port register IDs. It validates family values, BE32 encoding, required combinations, duplicates, unknown attributes and register bounds. It does not evaluate register values or apply rules. Full CI passed with 190 Rust tests; live Netfilter reads returned `PermissionDenied`, so FR-02 remains PARTIAL.
+
 # LSG 0.3.34 — nftables `synproxy` projection
 
 Adds bounded read-only projection for nftables `synproxy` MSS, window scale and flags. The decoder checks all dump fields, BE16/U8/BE32 widths, byte-order flags, duplicates and known option bits; it does not handle packets or modify the ruleset. Full CI passed with 188 Rust tests, including desktop/mobile browser checks. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection remains unverified and FR-02 remains PARTIAL.

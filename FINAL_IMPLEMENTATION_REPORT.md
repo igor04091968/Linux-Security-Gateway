@@ -2,10 +2,10 @@
 
 **Status: PARTIAL — not a Release Candidate.**  
 **Report date:** 2026-12-22
-**Latest implementation version:** 0.3.34
+**Latest implementation version:** 0.3.35
 **Repository:** `/home/igor/Projects/Linux-Security-Gateway`
 
-Version 0.3.34 adds bounded Linux v6.12-checked nftables `synproxy` projection. Full `scripts/ci.sh` passed with 188 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection remains NOT TESTED. A clean-source Ubuntu 24.04 amd64 package from `29a96014eb19fce412aa429c7e911f0e0332f9ff` records `source_tree_dirty=false`; DEB SHA-256 `1e4bfc88748708d855c5d7eb9f05f26560c77c0109e7425b3bd372cac3107336`, SPDX SBOM SHA-256 `f572cf52e11e7258c9b51998458279787866ed70bb11e177213136a5c69a14c6`; checksums and package metadata verified. Package unsigned and uninstalled. FR-02 and the overall release remain PARTIAL. See [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
+Version 0.3.35 adds bounded Linux v6.12-checked nftables `tproxy` projection. Full `scripts/ci.sh` passed with 190 Rust tests, fmt, strict native/WASM Clippy, release/WASM builds, dependency-boundary checks, audit, package validation, Playwright and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection remains NOT TESTED. FR-02 and the overall release remain PARTIAL. See [tproxy report](FR02_TPROXY_IMPLEMENTATION.md), [synproxy report](FR02_SYNPROXY_IMPLEMENTATION.md), [hash report](FR02_HASH_IMPLEMENTATION.md), [numgen report](FR02_NUMGEN_IMPLEMENTATION.md), [rt report](FR02_RT_IMPLEMENTATION.md), [exthdr report](FR02_EXTHDR_IMPLEMENTATION.md), [security scan report](SECURITY_SCAN_REPORT.md), and [payload report](FR02_PAYLOAD_IMPLEMENTATION.md).
 
 ## Baseline and drift
 
@@ -30,6 +30,10 @@ Baseline: `8e4897b74573de2f3840ae8543fd8a3d16e9bb7f`. Implementation commit: `6a
 ## Version 0.3.34 increment
 
 Baseline: `4c2a3a88048e2cc416347b95611361acc38b9e04`. Implementation commit: `47e78b4b39cca157588669d09dc4e455f201baee`; documentation/package-source commit: `29a96014eb19fce412aa429c7e911f0e0332f9ff`. Adds a bounded `synproxy` projection for Linux v6.12 dump fields MSS, WSCALE and FLAGS. Offline tests verify widths, network-order markers, ordering, required fields, option mask and malformed/duplicate/unknown attributes. Full `scripts/ci.sh` passed with 188 Rust tests, strict Rust/WASM Clippy, release/WASM builds, browser checks and HTTPS regression. Ten local nftables and conntrack reads returned `PermissionDenied`, so live projection is NOT TESTED. The clean-source package hashes and validation are recorded in the [increment report](FR02_SYNPROXY_IMPLEMENTATION.md) and [compatibility matrix](COMPATIBILITY_MATRIX.md).
+
+## Version 0.3.35 increment
+
+Baseline: `165858875e2f8bee4395cb4cc43afed968c2caea`. Implementation commit: `0a3038d19ef4a4d21326a5d61a84689a46d48768`. Adds a bounded `tproxy` projection for Linux v6.12 target-family and optional address/port register fields. Tests cover supported family values, register windows, incomplete and invalid combinations, unknown/duplicate attributes, wrong byte order and malformed width. Full CI passed with 190 Rust tests, strict Rust/WASM Clippy, release/WASM, audit, package validation, Playwright and HTTPS. Ten local nftables and conntrack requests returned `PermissionDenied`, so live projection is NOT TESTED. Clean-source package validation remains pending. See [the increment report](FR02_TPROXY_IMPLEMENTATION.md).
 
 The 0.3.22 implementation is committed as `1112aeed6d85e81601cd9bf165e863daa466b700`, from baseline `40ff413774b9da739d975ffd76fa2296fb53439c`. The 0.3.23 implementation is `b3c0764a55fcda162fa0a3c544c5f77b41a6e029`, based on the 0.3.22 final commit `f618d109ba27b438dabe510832ab00afd217945f`.
 
