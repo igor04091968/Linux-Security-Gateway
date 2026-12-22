@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.30, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.31, not production acceptance.
 
 ## Verified controls
 
@@ -24,7 +24,8 @@
 - The nftables UI projection was exercised with test-only synthetic API interception in DEMO browser tests; no fallback was added to application code.
 - Version 0.3.29 updates `rpassword` to 7.5.0 for GHSA-2p6r-x3vv-xqm2 and generates the dummy password used for login timing equalization with the OS RNG. GitHub Actions now grants only `contents: read` and installs `ripgrep`, required by the repository validation scripts.
 - The public GitHub CodeQL scan reported hard-coded cryptographic values in fixed test credentials/nonces and zero-initialized buffers that are fully overwritten before use. Manual review found no deployable credentials in these findings; the production dummy-password literal was removed. Detailed scan state is recorded in [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md); alerts remain visible pending a fresh scan of the remediation commit.
-- Local `scripts/ci.sh` passed on 0.3.30 with 180 Rust tests, fmt, strict Clippy, release/WASM, browser, HTTPS, dependency audit and package validation. `cargo audit` no longer reports the `rpassword` advisory; the existing unmaintained `paste 1.0.15` warning remains.
+- Local `scripts/ci.sh` passed on 0.3.31 with 182 Rust tests, fmt, strict Clippy, release/WASM, browser, HTTPS, dependency audit and package validation. `cargo audit` reported no known vulnerabilities; the existing unmaintained `paste 1.0.15` warning remains.
+- Version 0.3.31 adds a bounded nftables `rt` expression projection. The five recognized keys and key-dependent result widths are checked; register contents and effective routes are not evaluated. Ten local reads and the native oracle returned `PermissionDenied`, so successful live Netfilter decoding remains unverified.
 
 ## Not accepted / NOT TESTED
 

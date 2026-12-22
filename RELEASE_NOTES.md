@@ -1,3 +1,7 @@
+# LSG 0.3.31 — nftables `rt` projection
+
+Adds bounded structural projection for the nftables `rt` expression keys `classid`, `nexthop4`, `nexthop6`, `tcpmss` and `xfrm`. The decoder checks network-order fields and key-specific result/register bounds. It does not evaluate register data or determine an effective route. Full CI passed with 182 Rust tests, strict lint, release/WASM, package validation, audit, Playwright and HTTPS regression. Ten local read-only requests and the native oracle returned `PermissionDenied`; live decoding remains NOT TESTED and FR-02 remains PARTIAL. Synthetic screenshots: `docs/evidence/nftables-rt-synthetic-{1440x900,390x844}.png`.
+
 # LSG 0.3.30 — nftables `exthdr` projection
 
 Adds bounded typed projection of Linux v6.12 nftables `exthdr` attributes for IPv6 extension headers, IPv4 options, TCP option read/set/strip, SCTP chunks and DCCP options. Unknown, duplicate, malformed and unsupported values remain `OPAQUE/PARTIAL`; packet bytes and rule behavior are not interpreted. IPC v8 and the shared raw-first read-only transport are unchanged.
