@@ -1,3 +1,7 @@
+# LSG 0.3.32 — nftables `numgen` projection
+
+Adds bounded structural projection for nftables `numgen` incremental and random modes. The decoder validates the four BE32 fields emitted by Linux v6.12, register suitability, nonzero modulus, and arithmetic overflow. It does not generate values or interpret rule behavior. Full CI passed with 184 Rust tests, strict lint, release/WASM, package validation, audit, Playwright and HTTPS regression. Ten local read-only nftables requests and the native oracle returned `PermissionDenied`, so live projection remains NOT TESTED and FR-02 remains PARTIAL. Synthetic browser screenshots: `docs/evidence/nftables-numgen-synthetic-{1440x900,390x844}.png`.
+
 # LSG 0.3.31 — nftables `rt` projection
 
 Adds bounded structural projection for the nftables `rt` expression keys `classid`, `nexthop4`, `nexthop6`, `tcpmss` and `xfrm`. The decoder checks network-order fields and key-specific result/register bounds. It does not evaluate register data or determine an effective route. Full CI passed with 182 Rust tests, strict lint, release/WASM, package validation, audit, Playwright and HTTPS regression. Ten local read-only requests and the native oracle returned `PermissionDenied`; live decoding remains NOT TESTED and FR-02 remains PARTIAL. Synthetic screenshots: `docs/evidence/nftables-rt-synthetic-{1440x900,390x844}.png`.

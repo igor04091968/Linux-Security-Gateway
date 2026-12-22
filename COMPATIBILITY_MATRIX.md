@@ -2,13 +2,13 @@
 
 |Target|Evidence|Status|
 |---|---|---|
-|Ubuntu 24.04, amd64, local developer account|0.3.31 clean-source DEB/SBOM from `1563db71c51ff960a028f34341587b0e744e8c77`; manifest confirms `source_tree_dirty=false`; DEB SHA-256 `32150f6279c9d8c515bc43582474a488479081c64f7b330b47fbc6d0e0aa07fd`; SPDX SBOM SHA-256 `c0089ace4f5f0540bd3b556bfc1ca05fa56186b7d8f1e7c31044b436976ff113`; `SHA256SUMS` and DEB metadata verified.|BUILD/PACKAGING PASS; unsigned and uninstalled; install/service lifecycle NOT TESTED|
+|Ubuntu 24.04, amd64, local developer account|0.3.32 clean-source DEB/SBOM assembly pending from final documentation commit.|CI package validation PASS; clean-source hash pin pending; package will remain unsigned and uninstalled|
 |Rust 1.95.0 toolchain|Pinned toolchain commands in `scripts/ci.sh`: fmt, strict Clippy, workspace tests, release builds|PASS|
 |`wasm32-unknown-unknown` / Trunk 0.21.14|Strict Clippy and release frontend build|PASS|
-|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `rt` projection|0.3.31 full CI PASS; synthetic desktop/mobile screenshots are in `docs/evidence/nftables-rt-synthetic-*`|
+|Playwright Chromium harness|Desktop 1440×900 and mobile 390×844 scenarios, including synthetic candidate validation/local desired-revision commit, observed state remaining not_adopted, bounded nftables expression/stateful-object DTO fixtures, and `numgen` projection|0.3.32 full CI PASS; screenshots use synthetic data at `docs/evidence/nftables-numgen-synthetic-*`|
 |TASK-003.2 local kernel runtime|Previously accepted ten-cycle unprivileged read-only route discovery and independent oracle, documented in task report and Memora #9731|PASS for that bounded historical gate only|
-|Current-kernel nftables runtime|0.3.31 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`; native nftables oracle also returned `PermissionDenied`. Only anonymized status/count/timing data was retained.|READ PATH VERIFIED TO ERROR HANDLING; live data and successful oracle comparison NOT TESTED|
-|Current-kernel conntrack runtime|0.3.31 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`. The independent conntrack oracle is unavailable.|READ PATH VERIFIED TO ERROR HANDLING; live tuple decoding and oracle comparison NOT TESTED|
+|Current-kernel nftables runtime|0.3.32 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`; native nftables oracle also returned `PermissionDenied`. Only anonymized status/count/timing data was retained.|READ PATH VERIFIED TO ERROR HANDLING; live data and successful oracle comparison NOT TESTED|
+|Current-kernel conntrack runtime|0.3.32 full CI made ten sequential local unprivileged API reads; all returned structured `PermissionDenied`. The independent conntrack oracle is unavailable.|READ PATH VERIFIED TO ERROR HANDLING; live tuple decoding and oracle comparison NOT TESTED|
 |Other kernel versions, distributions, architectures|No compatibility runs|NOT TESTED|
 |DEB install, upgrade, downgrade, remove, rollback|Not executed|NOT TESTED|
 |Production deployment or privileged acceptance|Not executed|NOT TESTED; separate owner gate|
