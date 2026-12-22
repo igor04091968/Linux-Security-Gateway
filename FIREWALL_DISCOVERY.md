@@ -12,6 +12,8 @@
 
 Версия 0.3.31 добавляет bounded `rt` projection по Linux v6.12 `nft_rt.c` и UAPI. Проекция сохраняет `KEY` и `DREG`, распознаёт `classid`, `nexthop4`, `nexthop6`, `tcpmss` и `xfrm`, а размер результата каждого key используется для проверки register window. Значения регистров и фактический маршрут не вычисляются. Неизвестные enum/NLA, дубликаты, неверная ширина и byte order, отсутствующие поля и выход за register window оставляют expression `OPAQUE/PARTIAL`. IPC v8 и общий raw-first transport не менялись. См. [FR-02 rt report](FR02_RT_IMPLEMENTATION.md).
 
+Версия 0.3.40 добавляет strict structural projection nftables `notrack`. В Linux v6.12 `nft_notrack_ops` имеет размер данных ноль; успешной проекцией считается только пустой список expression attributes. Неожиданные поля остаются opaque, а неизвестное выражение без полей не считается complete. См. [FR-02 notrack report](FR02_NOTRACK_IMPLEMENTATION.md).
+
 ## Путь данных
 
 ```text

@@ -1,6 +1,6 @@
 # Security acceptance — LSG Release Program 1.0
 
-**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.39, not production acceptance.
+**Status: PARTIAL.** This is a local code/build review through implementation version 0.3.40, not production acceptance.
 
 ## Verified controls
 
@@ -50,4 +50,4 @@ Security acceptance for release remains BLOCKED on FR-06/FR-07 implementation an
 
 ## CodeQL follow-up — 2026-12-23
 
-The 37 hard-coded-value locations visible on the published 0.3.38 commit have been changed locally: fixed password fixtures are generated through the OS RNG, the dummy verification candidate is generated at runtime, and channel challenge nonces/test vectors are random. No CodeQL suppressions or dismissals were added. The current public scan has not evaluated this working tree, so alert closure remains unverified and the security gate is PARTIAL. See [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md).
+The 37 hard-coded-value locations visible on the published 0.3.38 commit have been changed locally: fixed password fixtures are generated through the OS RNG, the dummy verification candidate is generated at runtime, and channel challenge nonces/test vectors are random. No CodeQL suppressions or dismissals were added. Commit `9528d40` was pushed after owner approval. GitHub CodeQL run 51175191485 succeeded and reduced 37 alerts to 3. The remaining test fixture was replaced locally in 0.3.40; that change needs a hosted rescan. Alert closure remains unverified and the security gate is PARTIAL. See [SECURITY_SCAN_REPORT.md](SECURITY_SCAN_REPORT.md).

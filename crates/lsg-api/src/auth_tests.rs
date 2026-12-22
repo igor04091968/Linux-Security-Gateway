@@ -1267,7 +1267,8 @@ async fn password_change_revokes_sessions_and_audit_omits_all_password_values() 
 #[tokio::test]
 async fn brute_force_limit_returns_429_and_audits_without_username_or_password() {
     let (router, security, _) = fixture(RunMode::Normal, Role::SuperAdmin).await;
-    let body = serde_json::json!({"username":"owner", "password":"wrong-offline-password-777"});
+    let rejected_password = invalid_password();
+    let body = serde_json::json!({"username":"owner", "password":rejected_password});
     for _ in 0..lsg_security::LOGIN_ATTEMPT_LIMIT {
         let failure = send(
             &router,
@@ -1293,7 +1294,7 @@ async fn brute_force_limit_returns_429_and_audits_without_username_or_password()
     .await;
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     let events = serde_json::to_string(&security.audit(200, true).await.unwrap()).unwrap();
-    assert!(!events.contains("wrong-offline-password-777"));
+    assert!(!events.contains(rejected_password));
     assert!(!events.contains(test_password()));
 }
 

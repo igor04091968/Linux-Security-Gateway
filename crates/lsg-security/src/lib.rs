@@ -1442,6 +1442,11 @@ mod tests {
         PASSWORD.get_or_init(random_secret)
     }
 
+    fn wrong_test_password() -> &'static str {
+        static PASSWORD: OnceLock<String> = OnceLock::new();
+        PASSWORD.get_or_init(random_secret)
+    }
+
     async fn store() -> SecurityStore {
         SecurityStore::connect("sqlite::memory:").await.unwrap()
     }
@@ -2058,15 +2063,20 @@ mod tests {
         db.initialize_admin("owner", test_password()).await.unwrap();
         for i in 0..LOGIN_ATTEMPT_LIMIT {
             assert!(
-                db.login("owner", "wrong-password", &format!("source{i}"), "test")
-                    .await
-                    .unwrap()
-                    .is_none()
+                db.login(
+                    "owner",
+                    wrong_test_password(),
+                    &format!("source{i}"),
+                    "test"
+                )
+                .await
+                .unwrap()
+                .is_none()
             );
         }
         for _ in 0..LOGIN_ATTEMPT_LIMIT {
             let _ = db
-                .login("owner", "wrong-password", "127.0.0.1", "test")
+                .login("owner", wrong_test_password(), "127.0.0.1", "test")
                 .await
                 .unwrap();
         }
@@ -2103,7 +2113,7 @@ mod tests {
         for _ in 0..8 {
             let db = db.clone();
             attempts.push(tokio::spawn(async move {
-                db.login("owner", "wrong-password", "127.0.0.1", "test")
+                db.login("owner", wrong_test_password(), "127.0.0.1", "test")
                     .await
             }));
         }

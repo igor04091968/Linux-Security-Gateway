@@ -1,8 +1,8 @@
-# Public security scanning — LSG 0.3.29
+# Public security scanning — LSG 0.3.39
 
-Date: 2026-12-22  
+Date: 2026-12-23
 Repository: https://github.com/igor04091968/Linux-Security-Gateway  
-Default branch: `main`; scanned commit: `d162020fac74c9ddfff8532a271bf8fb5c33b066`.
+Default branch: `main`; latest scanned commit: `9528d40e7c6c0ed7ae1a4000a5b50ac4d3ded94f`.
 
 This report tracks the public repository and its scanner findings. It is not a security certification or Release Candidate approval.
 
@@ -40,12 +40,17 @@ The package produced by this full CI run came from a dirty working tree and is n
 
 ## Current gate
 
-Status: **PARTIAL.** The published scan reported 37 CodeQL findings on its scanned revision; local source remediation is recorded below but has not been scanned. Dependabot's `rpassword` alert and the workflow permission finding are fixed, and Secret Scanning reported zero alerts. Do not claim CodeQL is clean until GitHub scans the remediation commit.
+Status: **PARTIAL.** CodeQL on published commit `9528d40` succeeded and reduced 37 hard-coded-value alerts to 3. All 3 remaining alerts identify a fixed wrong-password fixture in `lsg-security` tests; that fixture has been changed locally in 0.3.40. A hosted scan of 0.3.40 is needed to verify closure. Dependabot and Secret Scanning states are unchanged.
 
 
 ## Local remediation after the published scan — 2026-12-23
 
 - The published default branch at `a518ded9bb2064305c75343bef46b67eddc64d1a` had 37 open `rust/hard-coded-cryptographic-value` alerts.
-- Local source changes remove fixed password literals from the relevant security/API tests, remove the fixed dummy verification candidate, and replace fixed channel nonce values with generated cryptographic nonces. No alert was dismissed or suppressed.
+- Local source changes removed the flagged password literals, the fixed dummy verification candidate, and fixed channel nonce values. No alert was dismissed or suppressed.
 - Focused tests passed: API 36/36, security 17/17, separate server crate 4/4. Full `scripts/ci.sh` passed with 196 workspace tests, strict Clippy, release/WASM builds, dependency boundaries, package validation, Playwright and HTTPS regression. `cargo audit` reported no known vulnerable dependencies and one existing unmaintained `paste 1.0.15` warning (`RUSTSEC-2024-0436`).
-- The CodeQL CLI is not installed locally. The edited source has not been pushed and the GitHub CodeQL workflow has not scanned it. Therefore the dashboard still describes the published baseline; do not claim that all alerts are closed until a hosted scan confirms it.
+- The CodeQL CLI is not installed locally. Hosted CodeQL run `51175191485` completed successfully for `9528d40e7c6c0ed7ae1a4000a5b50ac4d3ded94f`; 3 alerts remain at `crates/lsg-security/src/lib.rs` lines 2061, 2069 and 2106. Commit 0.3.40 changes those invalid-password fixtures to OS-random values; it has not been pushed or scanned.
+
+
+## Hosted CodeQL result — 2026-12-23
+
+Run `51175191485` succeeded for Python, JavaScript/TypeScript, Rust and Actions on commit `9528d40e7c6c0ed7ae1a4000a5b50ac4d3ded94f`. Open hard-coded-value alerts fell from 37 to 3. The remaining findings were three references to the same fixed negative password fixture in `lsg-security` tests. The 0.3.40 local tree replaces this fixture with generated values; a hosted scan of that commit is still required.

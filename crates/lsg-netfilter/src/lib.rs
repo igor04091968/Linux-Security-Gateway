@@ -802,6 +802,7 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             projection_complete &= project_payload_expression(values, &mut attributes);
         }
         Expressions::Unknown(values) => {
+            projection_complete = false;
             for value in values {
                 projection_complete &=
                     push_expr_attribute(&mut attributes, value.kind(), "unknown", None, false);
@@ -871,6 +872,9 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
             ("quota", "quota") => {
                 projection_complete &= project_quota_expression(values, &mut attributes);
             }
+            ("notrack", "notrack") => {
+                projection_complete &= project_notrack_expression(values, &mut attributes);
+            }
             ("masq", "masq") => {
                 projection_complete &=
                     project_nat_port_expression(values, &mut attributes, 1, 2, 3);
@@ -880,6 +884,7 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
                     project_nat_port_expression(values, &mut attributes, 3, 1, 2);
             }
             _ => {
+                projection_complete = false;
                 for value in values {
                     projection_complete &=
                         push_expr_attribute(&mut attributes, value.kind(), "unknown", None, false);
@@ -895,6 +900,17 @@ fn project_expression(name: String, expression: &Expressions) -> ExpressionProje
         decoded: projection_complete && attributes.iter().all(|attribute| attribute.recognized),
         attributes,
     }
+}
+
+fn project_notrack_expression(
+    values: &[DefaultNla],
+    output: &mut Vec<ExpressionAttributeProjection>,
+) -> bool {
+    let mut complete = values.is_empty();
+    for value in values.iter().take(MAX_EXPRESSION_ATTRIBUTES) {
+        complete &= push_expr_attribute(output, value.kind(), "unknown", None, false);
+    }
+    complete && values.len() <= MAX_EXPRESSION_ATTRIBUTES
 }
 
 fn project_verdict_attributes(
@@ -3625,6 +3641,35 @@ mod tests {
                 .is_some_and(|value| value.len() < 80 && value.ends_with("len=40"))
         );
         assert!(!projection.decoded);
+    }
+
+    #[test]
+    fn notrack_is_decoded_only_with_its_empty_kernel_attribute_list() {
+        let expression = Expressions::Other {
+            expression_type: "notrack".into(),
+            attributes: vec![],
+        };
+        let notrack = project_expression("notrack".into(), &expression);
+        assert!(notrack.decoded);
+        assert!(notrack.attributes.is_empty());
+
+        let unexpected = Expressions::Other {
+            expression_type: "notrack".into(),
+            attributes: vec![DefaultNla::new(9, vec![0xaa])],
+        };
+        let partial = project_expression("notrack".into(), &unexpected);
+        assert!(!partial.decoded);
+        assert_eq!(partial.attributes.len(), 1);
+        assert_eq!(partial.attributes[0].kind, 9);
+        assert_eq!(partial.attributes[0].field, "unknown");
+        assert!(!partial.attributes[0].recognized);
+
+        let unknown_empty = Expressions::Other {
+            expression_type: "future-expression".into(),
+            attributes: vec![],
+        };
+        assert!(!project_expression("future-expression".into(), &unknown_empty).decoded);
+        assert!(!project_expression("unknown".into(), &Expressions::Unknown(vec![])).decoded);
     }
 
     #[test]
